@@ -408,11 +408,11 @@ DAY_MS = 86_400_000
 
 def shoot_home(port):
     """The home page's feature panels: the web view in dark mode, one view each,
-    at a wide-screen size so the panel crops them evenly. `ui-demo.py home`
+    at 1120x700, small enough that the panel shows the text at a readable size and wide enough to keep the four-column cards. `ui-demo.py home`
     takes only these."""
     from playwright.sync_api import sync_playwright
 
-    size = {"width": 1440, "height": 900}
+    size = {"width": 1120, "height": 700}
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(viewport=size, device_scale_factor=2, color_scheme="dark")

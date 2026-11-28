@@ -68,12 +68,12 @@
     <div class="txt"><span class="mono">agent-top</span><h3>Who is working, who is waiting.</h3><p>A terminal table of every agent process, with its state, tokens, burn rate and cost, and a detail pane for the one you pick.</p>
       <ul><li>Subagents nested under their parent</li><li>Tool calls that never came back</li><li>Rate-limit windows for Codex</li></ul>
       <div class="cmd">$ agent-top</div></div>
-    <div class="shot term"><img src="{{ 'screenshots/overview.png' | url }}" loading="lazy" alt="The agent-top live view"></div>
+    <div class="shot"><img src="{{ 'screenshots/home-live.png' | url }}" loading="lazy" alt="The agent-top live view"></div>
   </div>
   <div class="panel stage" data-panel="mcp" hidden>
     <div class="txt"><span class="mono">MCP servers</span><h3>Servers left running after the agent quit.</h3><p>Each MCP server's calls, errors, CPU and memory, joined to its process. An orphan turns red and says which agent it came from.</p>
       <ul><li>One row per server, per agent</li><li>npx and uvx wrappers counted once</li></ul><div class="cmd">$ agent-top mcp</div></div>
-    <div class="shot term"><img src="{{ 'screenshots/mcp-full.png' | url }}" loading="lazy" alt="MCP server panel"></div>
+    <div class="shot"><img src="{{ 'screenshots/home-mcp.png' | url }}" loading="lazy" alt="MCP server panel"></div>
   </div>
   <div class="panel stage" data-panel="cost" hidden>
     <div class="txt"><span class="mono">agent-top report</span><h3>What it all cost.</h3><p>Tokens and dollars at list price, by harness, model, project or day, from the transcripts already on disk.</p>
