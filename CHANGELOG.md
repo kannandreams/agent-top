@@ -4,19 +4,18 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-11-29
+
+### Highlights
+`agent-top ui` has an Insights tab with three views: Cost, Footprint and Context. Context puts every session's context timeline together: how large contexts grow, what fills them, how often they compact, and what re-reading them costs with and without the prompt cache.
+
+Experimental: the footprint needs no setup. agent-top times each response and estimates its CO2e, energy and water from published research, as a median with a 90% interval, with list price as a cross-check. The Footprint view adds the change on the period before, CO2e per unit of work and the footprint by context size.
+
 ### Added
 - `agent-top ui` replaces the Report tab with Insights, which has three views: Cost (the old report), Footprint and Context. Old `#report` and `#footprint` links still work. ([#118](https://github.com/kannandreams/agent-top/pull/118))
 - Insights, Context view: tokens re-read, peak context, what fills it, compactions by day, the cost of re-reading, how fast context fills by model or project, and the heaviest sessions. ([#118](https://github.com/kannandreams/agent-top/pull/118))
+- Insights, Footprint view (experimental): CO2e, energy and water with a 90% interval, the change on the period before, the methods compared, CO2e by day, per unit of work and by context size, shares, the heaviest sessions and what is left out. ([#116](https://github.com/kannandreams/agent-top/pull/116), [#118](https://github.com/kannandreams/agent-top/pull/118))
 - `agent-top ui` has a project filter beside the range and harness, on every tab. ([#118](https://github.com/kannandreams/agent-top/pull/118))
-- `agent-top ui` has a Footprint view (experimental). It shows:
-  - CO2e, energy and water, each as a median with a 90% interval;
-  - the change on the period before;
-  - the methods compared;
-  - CO2e by day;
-  - shares by model, project and harness;
-  - the heaviest sessions;
-  - what the figure leaves out. ([#116](https://github.com/kannandreams/agent-top/pull/116))
-- The Footprint view shows CO2e per unit of work (per response, per hour of model time, per session, per dollar and per million tokens) and by context size. ([#118](https://github.com/kannandreams/agent-top/pull/118))
 
 ### Changed
 - `agent-top report --energy` estimates every timed or priced session with no setup: response time × server power from published research (Jegham et al. 2025), or list price where there is no timing. `--json` adds a `footprint` object with `{p5, p50, p95}` figures. ([#116](https://github.com/kannandreams/agent-top/pull/116))
