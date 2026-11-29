@@ -482,10 +482,9 @@ def export(port):
             put(f"spans/{key(s['harness'])}/{key(s['session_id'])}/{key(a['agent_id'])}", spans)
     # The page itself, with relative links so it works under /demo/ and the shim ahead of app.js.
     html = (WEB / "index.html").read_text()
-    # data-open: the session the demo opens with, the one with a run graph.
     html = html.replace('href="/app.css"', 'href="app.css"').replace('href="/favicon.svg"', 'href="favicon.svg"').replace(
         '<script src="/app.js" defer></script>',
-        f'<script src="demo.js" data-open="#s/claude/{RUN_GRAPH_ID}"></script>\n<script src="app.js" defer></script>')
+        '<script src="demo.js"></script>\n<script src="app.js" defer></script>')
     html = html.replace("<title>agent-top</title>", "<title>agent-top ui demo</title>")
     html = re.sub(r'<footer class="foot" id="foot">.*?</footer>',
                   '<footer class="foot" id="foot">A demo of <code>agent-top ui</code> on invented sessions. '
