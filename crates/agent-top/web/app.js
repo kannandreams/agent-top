@@ -7,9 +7,16 @@ const DAY = 86400000;
 // A harness not listed shares the last slot under "other".
 const HARNESS_SLOTS = ["claude", "codex", "opencode", "gemini", "kodelet", "otel"];
 // open: the session shown in the side panel, as "<harness>/<id>", or null.
-// tab: the view shown; by and sort: the Report tab's grouping and order.
-const TABS = ["overview", "report", "footprint", "sessions", "tools"];
-const state = { range: "30", harness: "", open: null, tab: "overview", by: "harness", sort: null, share: "model" };
+// tab: the tab shown; view: the Insights view; by and sort: the Cost view's
+// grouping and order.
+const TABS = ["overview", "insights", "sessions", "tools"];
+const VIEWS = { cost: "Cost", footprint: "Footprint", context: "Context" };
+const VIEW_NOTES = {
+  cost: "Tokens and list-price cost, grouped.",
+  footprint: "Estimated CO2e, energy and water, with the method behind each figure.",
+  context: "How large the agents' context grows, what fills it and what re-reading it costs.",
+};
+const state = { range: "30", harness: "", project: "", open: null, tab: "overview", view: "cost", by: "harness", sort: null, share: "model", ctxBy: "model" };
 
 // ---- small helpers -------------------------------------------------------
 
@@ -70,7 +77,7 @@ async function api(path, params) {
 
 function filterParams() {
   const days = Number(state.range);
-  return { since: days ? Date.now() - days * DAY : 0, harness: state.harness };
+  return { since: days ? Date.now() - days * DAY : 0, harness: state.harness, project: state.project };
 }
 
 // ---- tooltip -------------------------------------------------------------
@@ -950,9 +957,9 @@ function footprint(d) {
       el("p", { class: "foot-note", text: "No session in this range has response timings or priced tokens, and no model is in an energy table." })));
     return;
   }
-  box.replaceChildren(headline(d), methods(d), byDay(d),
-    el("div", { class: "grid2 fp-pair" }, el("section", { class: "card", id: "fp-shares" }), heaviest(d)),
-    comparisons(d), truth(d));
+  box.replaceChildren(headline(d), intensity(d), methods(d), byDay(d),
+    el("div", { class: "grid2" }, byContext(d), el("section", { class: "card", id: "fp-shares" })),
+    heaviest(d), comparisons(d), truth(d));
   shares(d);
 }
 
@@ -1159,6 +1166,276 @@ function truth(d) {
       el("code", { text: "agent-top report --energy --json" }), " gives the same numbers."));
 }
 
+// ---- insights: context ---------------------------------------------------------
+
+// The Context view (RFC-113): the context timelines of every session in the
+// filter, together. Sizes are the harness's own counts; the split into tool,
+// MCP and other is the context ledger's estimate.
+
+const TRIGGER = [["auto", "var(--h2)", "automatic"], ["manual", "var(--h3)", "manual"], ["inferred", "var(--h5)", "inferred"], ["other", "var(--other)", "trigger not recorded"]];
+const openKey = (r) => { history.pushState(null, "", `#s/${encodeURIComponent(r.harness)}/${encodeURIComponent(r.session_id)}`); route(false); };
+const kpiTile = (label, value, sub, extra, cls) => el("div", { class: "kpi" + (cls ? " " + cls : "") }, el("div", { class: "label", text: label }),
+  el("div", { class: "value", text: value }), sub ? el("div", { class: "sub", text: sub }) : null, extra || null);
+// A legend key in a colour, set through the style object: the page's CSP
+// refuses style attributes.
+const swatch = (color) => { const i = el("i"); i.style.background = color; return i; };
+const tokensText = (n) => (n == null ? "-" : compact(n));
+const shareText = (n, of) => `${pctText(n, of)}%`;
+
+function contextInsights(d) {
+  state.ctx = d;
+  const box = document.getElementById("context");
+  if (!d.sessions) { box.replaceChildren(el("div", { class: "empty", text: "No sessions in this range." })); return; }
+  if (!d.with_timeline) {
+    box.replaceChildren(el("section", { class: "card" }, el("h2", { text: "No context recorded" }),
+      el("p", { class: "foot-note", text: "No session in this range has a context timeline. Claude Code, Codex and OpenCode record one; Gemini CLI and Kodelet do not." })));
+    return;
+  }
+  box.replaceChildren(ctxHeadline(d), el("div", { class: "grid2" }, ctxPeaks(d), ctxFill(d)), ctxDays(d),
+    el("div", { class: "grid2" }, ctxReread(d), ctxAgents(d)), el("section", { class: "card", id: "ctx-groups" }), ctxHeaviest(d));
+  ctxGroups(d);
+}
+
+function ctxHeadline(d) {
+  const t = d.totals, c = d.compactions, cost = d.reread_cost;
+  const missing = d.coverage.filter((h) => h.with_timeline < h.sessions);
+  const hero = el("div", { class: "kpi hero" },
+    el("div", { class: "label", text: "Context tokens re-read" }),
+    el("div", { class: "value", text: compact(t.reread) }),
+    el("div", { class: "sub", text: `the whole context, read again at each of ${t.responses.toLocaleString("en-US")} responses` }),
+    el("div", { class: "fp-change", text: `${shareText(t.cache_read, t.reread)} of it from the prompt cache` }),
+    cost.cache_read_usd > 0 ? el("div", { class: "sub", text: `${usd(cost.cache_read_usd)} in cache reads at list price; ${usd(cost.uncached_usd)} if every one had been read uncached.` }) : null);
+  return el("section", { class: "kpis fp-kpis", "aria-label": "Context totals" }, hero,
+    kpiTile("Largest context", tokensText(t.peak), `median session peak ${tokensText(t.median_peak)} tokens`),
+    kpiTile("Compactions", c.total.toLocaleString("en-US"), c.total ? `in ${plural(c.sessions, "session")}; ` + TRIGGER.filter(([k]) => c[k] > 0).map(([k, , w]) => `${c[k]} ${w}`).join(", ") : "none in this range"),
+    kpiTile("Growth per response", tokensText(t.growth != null ? Math.round(t.growth) : null), "tokens added to the context at each response, on average"),
+    kpiTile("Recorded", shareText(d.with_timeline, d.sessions), `${d.with_timeline} of ${plural(d.sessions, "session")} have a context timeline` +
+      (missing.length ? `; not recorded: ${missing.map((h) => `${h.harness} ${h.sessions - h.with_timeline}`).join(", ")}` : ""),
+      meter(d.with_timeline / d.sessions, 24), d.with_timeline < d.sessions ? "warn" : ""));
+}
+
+// Sessions by their largest context, with how many of each compacted.
+function ctxPeaks(d) {
+  const max = Math.max(...d.peaks.map((p) => p.sessions), 1);
+  const rows = d.peaks.map((p) => {
+    const lane = el("div", { class: "lane split" });
+    const done = el("div", { class: "fill" }); done.style.width = (p.compacted / max) * 100 + "%";
+    const rest = el("div", { class: "fill light" }); rest.style.width = ((p.sessions - p.compacted) / max) * 100 + "%";
+    lane.append(done, rest);
+    const row = el("div", { class: "row" }, el("div", { class: "name", text: p.bucket }),
+      el("div", { class: "track" }, lane, el("span", { class: "val", text: p.sessions ? `${p.sessions}` : "-" })));
+    hover(row, plural(p.sessions, "session"), [[null, `largest context ${p.bucket} tokens`], ["var(--accent)", `${p.compacted} compacted`], ["var(--ramp-3)", `${p.sessions - p.compacted} did not`]]);
+    return row;
+  });
+  const w = d.window;
+  return el("section", { class: "card" },
+    el("div", { class: "card-head" }, el("h2", { text: "Largest context per session" }),
+      el("div", { class: "legend" }, el("span", {}, swatch("var(--accent)"), "compacted"), el("span", {}, swatch("var(--ramp-3)"), "did not"))),
+    el("div", { class: "bars" }, ...rows),
+    el("p", { class: "foot-note", text: w.sessions
+      ? `${w.sessions} sessions report their model's window: their median peak is ${w.median_pct}% of it, and ${w.near_full} came within 10% of it.`
+      : "Main agent's context. No harness here reports the model's window, and agent-top does not look it up by model." }));
+}
+
+// The ledger's split of every response's context, and the tools and MCP
+// servers that held the most of it before compactions.
+function ctxFill(d) {
+  const t = d.totals, all = t.tool + t.mcp + t.other || 1;
+  const stack = el("div", { class: "stack", role: "img", "aria-label": `tool results ${shareText(t.tool, all)}, MCP results ${shareText(t.mcp, all)}, prompts and replies ${shareText(t.other, all)}` });
+  for (const k of ["tool", "mcp", "other"]) {
+    if (!t[k]) continue;
+    const s = el("i"); s.style.width = (t[k] / all) * 100 + "%"; s.style.background = ORIGIN[k][0];
+    hover(s, shareText(t[k], all), [[ORIGIN[k][0], ORIGIN[k][1]], [null, `${compact(t[k])} tokens re-read`]]);
+    stack.append(s);
+  }
+  const legend = el("div", { class: "legend" }, ...["tool", "mcp", "other"].map((k) => el("span", {}, swatch(ORIGIN[k][0]), `${ORIGIN[k][1]} ${shareText(t[k], all)}`)));
+  const top = d.sources;
+  const max = Math.max(...top.map((s) => s.tokens), 1);
+  const rows = top.map((s) => {
+    const fill = el("div", { class: "fill" }); fill.style.width = Math.max(0.5, (s.tokens / max) * 100) + "%"; fill.style.background = ORIGIN[s.origin][0];
+    const name = s.origin === "mcp" ? "mcp " + s.name : s.name;
+    const row = el("div", { class: "row" }, el("div", { class: "name", text: name, title: name }),
+      el("div", { class: "track" }, el("div", { class: "lane" }, fill), el("span", { class: "val", text: compact(s.tokens) })));
+    hover(row, compact(s.tokens) + " tokens", [[ORIGIN[s.origin][0], name], [null, `in the context before ${plural(s.compactions, "compaction")}`]]);
+    return row;
+  });
+  return el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", { text: "What fills the context" }), el("span", { class: "note", text: "estimated" })),
+    stack, legend,
+    rows.length ? el("div", { class: "bars ctx-top" }, el("h3", { text: "Tools and MCP servers before compactions" }), ...rows)
+      : el("p", { class: "foot-note", text: "No compaction in this range, so no tool is named." }),
+    el("p", { class: "foot-note", text: "Share of every response's context, summed. Prompts and replies include the system prompt and the tool definitions the harness sends." }));
+}
+
+// Compactions per day, stacked by how they were triggered.
+function ctxDays(d) {
+  const card = el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", { text: "Compactions by day" }),
+    el("div", { class: "legend" }, ...TRIGGER.filter(([k]) => d.compactions[k] > 0).map(([, c, w]) => el("span", {}, swatch(c), w)))));
+  const pts = d.by_day;
+  if (!pts.length) { card.append(el("div", { class: "empty", text: "No compaction in this range." })); return card; }
+  const days = Number(state.range);
+  const first = days ? Date.parse(new Date(Date.now() - (days - 1) * DAY).toISOString().slice(0, 10) + "T00:00:00Z") : Date.parse(pts[0].day + "T00:00:00Z");
+  const last = Date.parse(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
+  const by = new Map(pts.map((r) => [r.day, r]));
+  const all = []; for (let t = first; t <= last; t += DAY) all.push(new Date(t).toISOString().slice(0, 10));
+  const tot = (r) => TRIGGER.reduce((a, [k]) => a + r[k], 0);
+  const maxV = Math.max(...pts.map(tot), 1);
+  const stepV = Math.max(1, niceStep(maxV)), ticks = Math.max(1, Math.ceil(maxV / stepV)), max = stepV * ticks;
+  const W = Math.max(320, document.getElementById("main").clientWidth - 80 || 800), H = 200, Lp = 40, R = 8, T = 10, B = 28;
+  const band = (W - Lp - R) / all.length, bw = Math.max(2, Math.min(18, band - 4));
+  const y = (v) => T + (H - T - B) * (1 - v / max);
+  const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Compactions by day, by trigger" });
+  const grid = svg("g", { class: "grid" }), axis = svg("g", { class: "axis" });
+  for (let i = 0; i <= ticks; i++) {
+    const v = stepV * i;
+    if (i > 0) grid.append(svg("line", { x1: Lp, x2: W - R, y1: y(v), y2: y(v) }));
+    const tx = svg("text", { x: Lp - 8, y: y(v) + 4, "text-anchor": "end" }); tx.textContent = String(v); axis.append(tx);
+  }
+  const step = Math.ceil(all.length / Math.max(1, Math.floor((W - Lp - R) / 72)));
+  all.forEach((dd, i) => { if (i % step) return; const tx = svg("text", { x: Lp + band * i + band / 2, y: H - 8, "text-anchor": "middle" }); tx.textContent = dd.slice(5); axis.append(tx); });
+  root.append(grid, axis);
+  all.forEach((dd, i) => {
+    const r = by.get(dd); if (!r) return;
+    const x0 = Lp + band * i + (band - bw) / 2;
+    const g = svg("g", { class: "fp-day" });
+    let acc = 0;
+    for (const [k, c] of TRIGGER) {
+      if (!r[k]) continue;
+      // A 2px gap of the card between stacked segments.
+      g.append(svg("rect", { x: x0, y: y(acc + r[k]), width: bw, height: Math.max(1, y(acc) - y(acc + r[k]) - (acc ? 2 : 0)), fill: c }));
+      acc += r[k];
+    }
+    g.append(svg("rect", { x: Lp + band * i, y: T, width: band, height: H - T - B, fill: "transparent" }));
+    const drop = r.paired_before > 0 ? `${compact(r.paired_before)} → ${compact(r.after_tokens)} tokens` : `${compact(r.before_tokens)} tokens before`;
+    hover(g, plural(tot(r), "compaction"), [[null, dd], ...TRIGGER.filter(([k]) => r[k] > 0).map(([k, c, w]) => [c, `${r[k]} ${w}`]), [null, drop]]);
+    root.append(g);
+  });
+  root.append(svg("line", { class: "base", x1: Lp, x2: W - R, y1: y(0), y2: y(0) }));
+  const c = d.compactions;
+  card.append(el("div", { class: "chart" }, root), el("p", { class: "foot-note", text: c.with_after
+    ? `On average a compaction took the context from ${compact(c.before_tokens / c.with_after)} to ${compact(c.after_tokens / c.with_after)} tokens. Inferred compactions are where the prompt halved and the harness recorded none.`
+    : "Inferred compactions are where the prompt halved and the harness recorded none." }));
+  return card;
+}
+
+// What carrying the context costs: cache reads at list price, against the
+// same tokens read uncached.
+function ctxReread(d) {
+  const c = d.reread_cost;
+  const card = el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", { text: "Cost of re-reading" }), el("span", { class: "note", text: "list price" })));
+  if (!(c.uncached_usd > 0)) { card.append(el("p", { class: "foot-note", text: "No priced cache reads in this range." })); return card; }
+  const max = c.uncached_usd;
+  const bar = (name, v, light) => {
+    const fill = el("div", { class: "fill" + (light ? " light" : "") }); fill.style.width = Math.max(0.5, (v / max) * 100) + "%";
+    return el("div", { class: "row" }, el("div", { class: "name", text: name }), el("div", { class: "track" }, el("div", { class: "lane" }, fill), el("span", { class: "val", text: usd(v) })));
+  };
+  card.append(el("div", { class: "bars" }, bar("cache reads", c.cache_read_usd), bar("read uncached", c.uncached_usd, true)),
+    el("p", { class: "ctx-big" }, el("strong", { text: usd(c.uncached_usd - c.cache_read_usd) }), ` saved by the prompt cache: reading the same tokens uncached would have cost ${(c.uncached_usd / Math.max(c.cache_read_usd, 1e-9)).toFixed(0)}× as much.`),
+    el("p", { class: "foot-note", text: "The sessions' cache-read tokens at their model's cache-read and input prices." +
+      (c.unpriced_tokens > 0 ? ` ${compact(c.unpriced_tokens)} cache-read tokens of unpriced models are left out.` : "") }));
+  return card;
+}
+
+function ctxAgents(d) {
+  const m = d.agents.main, s = d.agents.subagents, all = m.reread + s.reread || 1;
+  const card = el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", { text: "Main agent and subagents" })));
+  const row = (name, a, color) => {
+    const fill = el("div", { class: "fill" }); fill.style.width = Math.max(0.5, (a.reread / all) * 100) + "%"; fill.style.background = color;
+    const r = el("div", { class: "row" }, el("div", { class: "name", text: name }), el("div", { class: "track" }, el("div", { class: "lane" }, fill), el("span", { class: "val", text: shareText(a.reread, all) })));
+    hover(r, compact(a.reread) + " tokens re-read", [[color, name], [null, `${a.responses.toLocaleString("en-US")} responses`]]);
+    return r;
+  };
+  card.append(el("div", { class: "bars" }, row("main agents", m, "var(--accent)"), row("subagents", s, "var(--h3)")),
+    el("p", { class: "foot-note", text: s.agents
+      ? `${plural(s.agents, "subagent")} answered ${s.responses.toLocaleString("en-US")} responses, ${shareText(s.responses, m.responses + s.responses)} of all. A subagent starts with an empty context, so its share of tokens re-read is smaller than its share of responses.`
+      : "No subagent has a context timeline in this range." }));
+  return card;
+}
+
+// By model or project: how fast each fills, and how often it compacts.
+function ctxGroups(d) {
+  const card = document.getElementById("ctx-groups");
+  if (!card) return;
+  const list = state.ctxBy === "project" ? d.by_project : d.by_model;
+  const seg = el("div", { class: "seg", role: "radiogroup", "aria-label": "Group by" }, ...["model", "project"].map((k) =>
+    el("button", { type: "button", role: "radio", "data-ctx-by": k, "aria-checked": String(state.ctxBy === k), text: k[0].toUpperCase() + k.slice(1) })));
+  const cols = [
+    { key: "name", label: state.ctxBy === "project" ? "Project" : "Model", cls: "mono trunc" },
+    { key: "sessions", label: "Sessions", num: true },
+    { key: "responses", label: "Responses", num: true, render: (r) => r.responses.toLocaleString("en-US") },
+    { key: "median_peak", label: "Median peak", num: true, render: (r) => tokensText(r.median_peak) },
+    { key: "growth", label: "Added per response", num: true, render: (r) => tokensText(r.growth != null ? Math.round(r.growth) : null) },
+    { key: "rpc", label: "Responses per compaction", num: true, render: (r) => (r.responses_per_compaction != null ? Math.round(r.responses_per_compaction).toLocaleString("en-US") : "none") },
+    { key: "cache_share", label: "From cache", num: true, render: (r) => (r.cache_share != null ? shareText(r.cache_share, 1) : "-") },
+    { key: "reread", label: "Re-read", num: true, render: (r) => compact(r.reread) },
+  ];
+  card.replaceChildren(el("div", { class: "card-head" }, el("h2", { text: "How fast context fills" }), seg),
+    list.length ? table(cols, list) : el("div", { class: "empty", text: "Nothing recorded in this range." }),
+    el("p", { class: "foot-note", text: "Added per response is the mean rise from one response to the next; a fall is a compaction and is not counted. Top 12 by tokens re-read." }));
+}
+
+function ctxHeaviest(d) {
+  const cols = [
+    { key: "project", label: "Project", cls: "mono trunc", render: (r) => r.project || "unknown" },
+    { key: "model", label: "Model", cls: "mono trunc", render: (r) => r.model || "-" },
+    { key: "reread", label: "Re-read", num: true, render: (r) => compact(r.reread) },
+    { key: "peak", label: "Largest", num: true, render: (r) => compact(r.peak) + (r.window ? ` (${Math.round((r.peak / r.window) * 100)}%)` : "") },
+    { key: "responses", label: "Responses", num: true, render: (r) => r.responses.toLocaleString("en-US") },
+    { key: "compactions", label: "Compactions", num: true },
+    { key: "tools", label: "Tool results", num: true, render: (r) => shareText(r.tool + r.mcp, r.tool + r.mcp + r.other) },
+  ];
+  return el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", { text: "Heaviest sessions" }), el("span", { class: "note", text: "tokens re-read, top 10" })),
+    table(cols, d.top_sessions, openKey),
+    el("p", { class: "foot-note", text: "Open a session for its context timeline and what filled it before each compaction." }));
+}
+
+// ---- insights: footprint additions ---------------------------------------------
+
+// CO2e per unit of work, against the period before. All the figures share one
+// set of factors, so a ratio of medians compares fairly.
+function intensity(d) {
+  const t = d.total, prev = d.previous, days = Number(state.range);
+  const tm = t.methods.time;
+  const items = [
+    { label: "per response", now: tm.tokens > 0 && t.responses_timed ? tm.co2e_g.p50 / t.responses_timed : null,
+      before: prev && prev.footprint.methods.time.tokens > 0 && prev.footprint.responses_timed ? prev.footprint.methods.time.co2e_g.p50 / prev.footprint.responses_timed : null, note: "timed responses" },
+    { label: "per hour of model time", now: tm.tokens > 0 && t.inference_hours ? tm.co2e_g.p50 / t.inference_hours : null,
+      before: prev && prev.footprint.inference_hours ? prev.footprint.methods.time.co2e_g.p50 / prev.footprint.inference_hours : null, note: "response time method" },
+    { label: "per session", now: t.co2e_g.p50 / Math.max(1, d.sessions), before: prev && prev.sessions ? prev.footprint.co2e_g.p50 / prev.sessions : null },
+    { label: "per list-price dollar", now: d.cost_usd > 0 ? t.co2e_g.p50 / d.cost_usd : null, before: prev && prev.cost_usd > 0 ? prev.footprint.co2e_g.p50 / prev.cost_usd : null },
+    { label: "per million tokens", now: d.tokens > 0 ? (t.co2e_g.p50 / d.tokens) * 1e6 : null, before: prev && prev.tokens > 0 ? (prev.footprint.co2e_g.p50 / prev.tokens) * 1e6 : null },
+  ].filter((i) => i.now != null && i.now > 0);
+  const card = el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", { text: "CO2e per unit of work" }), el("span", { class: "note", text: "median" })));
+  card.append(el("div", { class: "fp-compare fp-intensity" }, ...items.map((i) => {
+    const c = i.before > 0 && days ? change(i.now, i.before, days) : null;
+    return el("div", { class: "fp-cmp" }, el("div", { class: "fp-cmp-v", text: one(i.now, G) }), el("div", { class: "fp-cmp-w", text: i.label }),
+      el("div", { class: "fp-cmp-r " + (c ? "fp-delta " + c.cls : ""), text: c ? c.text : i.note || "" }));
+  })), el("p", { class: "foot-note", text: "A busier period with the same intensity did the same work per gram. Lower is better." }));
+  return card;
+}
+
+// The response-time footprint by the context each response carried.
+function byContext(d) {
+  const b = d.by_context;
+  const card = el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", { text: "By context size" }), el("span", { class: "note", text: "median CO2e" })));
+  const total = b.buckets.reduce((a, r) => a + r.co2e_g.p50, 0);
+  if (!(total > 0)) { card.append(el("p", { class: "foot-note", text: "No timed response in this range could be paired with its context." })); return card; }
+  const max = Math.max(...b.buckets.map((r) => r.co2e_g.p50));
+  card.append(el("div", { class: "bars" }, ...b.buckets.map((r) => {
+    const fill = el("div", { class: "fill" }); fill.style.width = (r.co2e_g.p50 > 0 ? Math.max(0.5, (r.co2e_g.p50 / max) * 100) : 0) + "%";
+    const row = el("div", { class: "row" }, el("div", { class: "name", text: r.bucket }),
+      el("div", { class: "track" }, el("div", { class: "lane" }, fill), el("span", { class: "val", text: r.co2e_g.p50 > 0 ? `${pct(r.co2e_g.p50, total)}%` : "-" })));
+    hover(row, one(r.co2e_g.p50, G), [[null, `context ${r.bucket} tokens`], [null, `90%: ${span(r.co2e_g, G)}`], [null, `${r.responses.toLocaleString("en-US")} responses, ${one(r.energy_wh.p50, WH)}`]]);
+    return row;
+  })));
+  const left = [];
+  // A remainder under 1% of what is shown is rounding, not a gap.
+  if (b.unpaired.co2e_g.p50 > total / 100) left.push(`${one(b.unpaired.co2e_g.p50, G)} of timed responses with no context recorded`);
+  if (b.other_methods.co2e_g.p50 > total / 100) left.push(`${one(b.other_methods.co2e_g.p50, G)} estimated by list price or your table`);
+  card.append(el("p", { class: "foot-note", text: "Each timed response's share of its session, by the context it carried. A long context makes each response slower, so it weighs more." +
+    (left.length ? ` Not shown: ${left.join("; ")}.` : "") }));
+  return card;
+}
+
 const cellValue = (c, r) => (c.value ? c.value(r) : r[c.key]);
 
 let reportRows = [], reportTotalCost = 0;
@@ -1233,8 +1510,11 @@ const LOADERS = {
     bars("chart-project", ov.by_project);
     bars("chart-model", ov.by_model);
   },
-  report: async (p) => report(await api("report", { ...p, by: state.by })),
-  footprint: async (p) => footprint(await api("footprint", p)),
+  insights: async (p) => {
+    if (state.view === "footprint") footprint(await api("footprint", p));
+    else if (state.view === "context") contextInsights(await api("contexts", p));
+    else report(await api("report", { ...p, by: state.by }));
+  },
   sessions: async (p) => sessions(await api("sessions", p)),
   tools: async (p) => {
     const [tl, mc] = await Promise.all([api("tools", p), api("mcp", p)]);
@@ -1261,7 +1541,16 @@ async function load() {
 
 // ---- tabs ----------------------------------------------------------------------
 
-const tabLink = (tab) => location.pathname + location.search + (tab === "overview" ? "" : "#" + (tab === "report" ? `report/${state.by}` : tab));
+const tabLink = (tab) => location.pathname + location.search + (tab === "overview" ? ""
+  : "#" + (tab === "insights" ? `insights/${state.view}${state.view === "cost" ? "/" + state.by : ""}` : tab));
+
+function showView(view) {
+  state.view = VIEWS[view] ? view : "cost";
+  for (const b of document.querySelectorAll("#insights-view button")) b.setAttribute("aria-checked", String(b.dataset.view === state.view));
+  for (const v of Object.keys(VIEWS)) document.getElementById("view-" + v).hidden = v !== state.view;
+  document.getElementById("view-note").textContent = VIEW_NOTES[state.view];
+  remember("agent-top-view", state.view);
+}
 
 function showTab(tab) {
   state.tab = TABS.includes(tab) ? tab : "overview";
@@ -1272,13 +1561,16 @@ function showTab(tab) {
   }
   for (const t of TABS) document.getElementById("panel-" + t).hidden = t !== state.tab;
   document.getElementById("page-title").textContent = document.getElementById("tab-" + state.tab).dataset.title;
-  document.title = state.tab === "overview" ? "agent-top" : `${document.getElementById("page-title").textContent} · agent-top`;
+  const title = state.tab === "insights" ? `${VIEWS[state.view]} · Insights` : document.getElementById("page-title").textContent;
+  document.title = state.tab === "overview" ? "agent-top" : `${title} · agent-top`;
   remember("agent-top-tab", state.tab);
 }
 
-// The link names the tab, the report's grouping, or an open session:
-// #report/model, #sessions, #tools, #s/<harness>/<id>. No link is the
-// overview, except on first load, which reopens the tab last used.
+// The link names the tab, the Insights view and the Cost view's grouping, or
+// an open session: #insights/cost/model, #insights/context, #sessions,
+// #s/<harness>/<id>. The links of earlier releases, #report/<by> and
+// #footprint, still open their view. No link is the overview, except on
+// first load, which reopens the tab last used.
 function route(first) {
   const h = location.hash;
   const s = h.match(/^#s\/([^/]+)\/(.+)$/);
@@ -1288,10 +1580,19 @@ function route(first) {
     openSession({ harness: decodeURIComponent(s[1]), session_id: decodeURIComponent(s[2]) });
     return;
   }
-  const [tab, by] = h.slice(1).split("/");
-  if (tab === "report" && by) setBy(by);
-  showTab(h ? tab : (first === true && recall("agent-top-tab")) || "overview");
-  if (!h && state.tab !== "overview") history.replaceState(null, "", tabLink(state.tab));
+  let [tab, view, by] = h.slice(1).split("/");
+  if (tab === "report") [tab, view, by] = ["insights", "cost", view];
+  else if (tab === "footprint") [tab, view] = ["insights", "footprint"];
+  if (!h) {
+    tab = (first === true && recall("agent-top-tab")) || "overview";
+    if (tab === "report" || tab === "footprint") [tab, view] = ["insights", tab === "report" ? "cost" : tab];
+  }
+  if (tab === "insights") {
+    showView(view || recall("agent-top-view") || state.view);
+    if (by) setBy(by);
+  }
+  showTab(tab);
+  if (state.tab !== "overview" && location.hash !== new URL(tabLink(state.tab), location.href).hash) history.replaceState(null, "", tabLink(state.tab));
   if (!document.getElementById("detail").hidden) closeSession();
   load();
 }
@@ -1314,6 +1615,8 @@ async function meta() {
   document.getElementById("meta-sync").replaceChildren(...lines.map((t) => el("div", { text: t })));
   const sel = document.getElementById("harness");
   for (const h of m.harnesses) sel.append(el("option", { value: h.harness, text: h.harness }));
+  const proj = document.getElementById("project");
+  for (const p of m.projects || []) proj.append(el("option", { value: p.project, text: p.project }));
 }
 
 function remember(key, value) {
@@ -1338,6 +1641,14 @@ document.addEventListener("DOMContentLoaded", async () => {
     setRange(b.dataset.range); load();
   });
   document.getElementById("harness").addEventListener("change", (e) => { state.harness = e.target.value; load(); });
+  document.getElementById("project").addEventListener("change", (e) => { state.project = e.target.value; load(); });
+  document.getElementById("insights-view").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b || b.dataset.view === state.view) return;
+    showView(b.dataset.view);
+    showTab("insights");
+    history.pushState(null, "", tabLink("insights"));
+    load();
+  });
   const tabs = [...document.querySelectorAll("#tabs [role=tab]")];
   for (const b of tabs) {
     b.addEventListener("click", () => goTab(b.dataset.tab));
@@ -1356,7 +1667,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const b = e.target.closest("button"); if (!b) return;
     setBy(b.dataset.by);
     state.sort = null;
-    history.replaceState(null, "", tabLink("report"));
+    history.replaceState(null, "", tabLink("insights"));
     load();
   });
   document.getElementById("report-csv").addEventListener("click", reportCsv);
@@ -1364,6 +1675,11 @@ document.addEventListener("DOMContentLoaded", async () => {
     const b = e.target.closest("[data-share]"); if (!b) return;
     state.share = b.dataset.share;
     if (state.fp) shares(state.fp);
+  });
+  document.getElementById("context").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-ctx-by]"); if (!b) return;
+    state.ctxBy = b.dataset.ctxBy;
+    if (state.ctx) ctxGroups(state.ctx);
   });
   document.getElementById("sessions-filter").addEventListener("input", () => sessions());
   window.addEventListener("popstate", () => route(false));

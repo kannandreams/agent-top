@@ -7,16 +7,16 @@ description: "How agent-top estimates the CO2e, energy and water behind your cod
 !!! note "Experimental"
     The methods, their factors and the JSON fields may change between releases.
 
-The **Footprint** tab of [`agent-top ui`](store/ui.md) and `agent-top report --energy` estimate the CO2e, energy and water behind your agents' work. Every figure is a median with a 90% interval and names the method behind it. Nothing needs setting up.
+The **Footprint** view under Insights in [`agent-top ui`](store/ui.md) and `agent-top report --energy` estimate the CO2e, energy and water behind your agents' work. Every figure is a median with a 90% interval and names the method behind it. Nothing needs setting up.
 
 ```sh
-agent-top ui                                  # the Footprint tab
+agent-top ui                                  # Insights, Footprint view
 agent-top report --energy                     # last 30 days, by harness
 agent-top report --energy --by model --since 7d
 agent-top report --energy --json              # co2e_g, energy_wh and water_l as {p5, p50, p95}
 ```
 
-![The Footprint tab: CO2e with its interval and the change on the period before, the methods compared on a log scale, CO2e by day with whiskers, shares by model, the heaviest sessions, comparisons, and what is exact, estimated and left out](screenshots/ui-footprint.png)
+![The Footprint view: CO2e with its interval and the change on the period before, the methods compared on a log scale, CO2e by day with whiskers, shares by model, the heaviest sessions, comparisons, and what is exact, estimated and left out](screenshots/ui-footprint.png)
 
 ## How a session is estimated
 
@@ -26,7 +26,7 @@ No provider publishes energy per request for the models agent-top prices. A sess
 2. **Response time**, when agent-top has timed its responses (Claude Code, OpenCode, and agents sending OpenTelemetry).
 3. **List price**, when the session has a cost.
 
-A session none of them fits is counted as unestimated. The Footprint tab shows how the tokens divide between methods.
+A session none of them fits is counted as unestimated. The Footprint view shows how the tokens divide between methods.
 
 ### Response time
 

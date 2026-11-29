@@ -123,6 +123,7 @@ main.loading { opacity: 0.6; }
 .seg button:hover { color: var(--ink); }
 .seg button[aria-checked="true"] { background: var(--ink); color: var(--page); }
 
+.select[hidden] { display: none; }
 .select { display: flex; gap: 8px; align-items: center; font: 500 13px var(--sans); color: var(--ink-2); }
 .select select, .search input { font: 500 13px var(--sans); height: 34px; padding: 0 30px 0 11px; border-radius: 0; border: 1px solid var(--line-2);
   background: var(--card); color: var(--ink); appearance: none; cursor: pointer;
@@ -362,8 +363,6 @@ tbody tr.click:hover { background: var(--wash); }
 /* Footprint (RFC-112): every figure a median with its 90% interval. */
 td.est { white-space: nowrap; color: var(--ink); }
 .fp { display: grid; gap: 20px; }
-.fp-pair { align-items: start; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
-@media (max-width: 1100px) { .fp-pair { grid-template-columns: minmax(0, 1fr); } }
 .kpi.hero .exp { background: #9db2ee; color: #12141a; }
 .fp-change { display: flex; align-items: center; gap: 6px; margin-top: 14px; font: 500 14px var(--sans); color: var(--hero-muted); }
 .fp-change .arrow { font-size: 10px; }
@@ -405,3 +404,25 @@ td.est { white-space: nowrap; color: var(--ink); }
 .foot-note a { color: var(--accent); }
 /* Energy and CO2e is experimental (RFC-111); its headings say so. */
 .exp { display: inline-block; margin-left: 8px; padding: 1px 6px; font: 500 11px var(--mono); vertical-align: 2px; color: var(--page); background: var(--ink); }
+
+/* Insights (RFC-113): one tab, three views under a switch. */
+.views { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.views .note { color: var(--muted); font-size: 13px; }
+.view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-width: 0; }
+.view[hidden] { display: none; }
+.select select#project { max-width: 220px; text-overflow: ellipsis; }
+.bars .lane.split { display: flex; gap: 2px; background: none; }
+.bars .lane.split .fill { min-width: 0; }
+.bars .fill.light { background: var(--ramp-3); }
+.stack { display: flex; gap: 2px; height: 16px; margin: 6px 0 10px; }
+.stack i { display: block; height: 100%; min-width: 2px; }
+.stack i:hover, .stack i:focus { filter: brightness(1.12); outline: none; }
+.ctx-top { margin-top: 18px; }
+.ctx-top h3 { font: 12px var(--mono); color: var(--faint); margin: 0 0 4px; font-weight: 400; }
+.ctx-big { margin: 14px 0 0; color: var(--ink-2); }
+.ctx-big strong { font: 500 22px var(--sans); color: var(--ink); letter-spacing: -0.02em; margin-right: 4px; }
+.fp-compare.fp-intensity { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.fp-intensity .fp-cmp-v { font-size: 22px; }
+@media (max-width: 1100px) { .fp-compare.fp-intensity { grid-template-columns: repeat(2, minmax(0, 1fr)); } .fp-intensity .fp-cmp { padding-left: 0; border-left: 0; } }
+.fp-delta.up { color: var(--critical); }
+.fp-delta.down { color: var(--ok); }

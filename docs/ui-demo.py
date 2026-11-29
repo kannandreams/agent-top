@@ -354,16 +354,20 @@ def shoot(port):
             page.screenshot(path=str(OUT / f"ui-overview{suffix}.png"), clip={"x": 0, "y": 0, "width": 1280, "height": 900})
             if scheme == "light":
                 page.set_viewport_size({"width": 1280, "height": 1180})
-                page.click("#tab-report")
-                page.click("#report-by button[data-by='model']")
+                page.goto(f"http://127.0.0.1:{port}/#insights/cost/model")
                 page.wait_for_selector("#report table")
                 page.wait_for_timeout(300)
                 page.screenshot(path=str(OUT / "ui-report.png"), clip={"x": 0, "y": 0, "width": 1280, "height": 1180})
-                page.click("#tab-footprint")
+                page.click("#insights-view button[data-view='footprint']")
                 page.wait_for_selector("#footprint .fp-kpis")
                 page.wait_for_timeout(300)
                 page.mouse.move(0, 0)
                 page.screenshot(path=str(OUT / "ui-footprint.png"), full_page=True)
+                page.click("#insights-view button[data-view='context']")
+                page.wait_for_selector("#context .kpis")
+                page.wait_for_timeout(300)
+                page.mouse.move(0, 0)
+                page.screenshot(path=str(OUT / "ui-insights-context.png"), full_page=True)
                 page.click("#tab-sessions")
                 page.wait_for_selector("#sessions table")
                 # The detail opens in a side panel that scrolls on its own, so
@@ -411,10 +415,10 @@ def shoot_home(port):
             page.wait_for_timeout(300)
             page.screenshot(path=str(OUT / f"home-{name}.png"))
 
-        page.goto(f"http://127.0.0.1:{port}/#report/model")
+        page.goto(f"http://127.0.0.1:{port}/#insights/cost/model")
         page.wait_for_selector("#report table")
         shot("report")
-        page.goto(f"http://127.0.0.1:{port}/#footprint")
+        page.goto(f"http://127.0.0.1:{port}/#insights/footprint")
         page.reload()
         page.wait_for_selector("#footprint .fp-kpis")
         shot("footprint")
@@ -462,7 +466,7 @@ def export(port):
     for days in (7, 30, 90, 0):
         for harness in [""] + [h["harness"] for h in meta["harnesses"]]:
             since = now - days * DAY_MS if days else 0
-            for path in ("overview", "tools", "mcp", "sessions", "footprint"):
+            for path in ("overview", "tools", "mcp", "sessions", "footprint", "contexts"):
                 put(f"{path}-{days}-{key(harness)}", get(path, since=since, harness=harness))
             for by in ("harness", "model", "project", "day"):
                 put(f"report-{days}-{key(harness)}-{by}", get("report", since=since, harness=harness, by=by))
@@ -521,14 +525,21 @@ def record(port):
         page.wait_for_timeout(1300)
         page.select_option("#harness", "")
         page.wait_for_timeout(800)
-        # The Report tab, by model and then by day.
-        page.click("#tab-report")
+        # Insights: Cost by model and then by day, Footprint and Context.
+        page.click("#tab-insights")
+        page.click("#insights-view button[data-view='cost']")
         page.wait_for_selector("#report table")
         page.wait_for_timeout(1300)
         page.click("#report-by button[data-by='model']")
         page.wait_for_timeout(1300)
         page.click("#report-by button[data-by='day']")
         page.wait_for_timeout(1300)
+        page.click("#insights-view button[data-view='footprint']")
+        page.wait_for_selector("#footprint .fp-kpis")
+        page.wait_for_timeout(1800)
+        page.click("#insights-view button[data-view='context']")
+        page.wait_for_selector("#context .kpis")
+        page.wait_for_timeout(1800)
         page.click("#tab-sessions")
         page.wait_for_selector("#sessions table")
         page.wait_for_timeout(1500)

@@ -3,6 +3,7 @@
 mod app;
 mod context_view;
 mod format;
+mod insights;
 mod listen;
 mod pane;
 mod report;
