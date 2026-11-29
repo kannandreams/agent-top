@@ -146,10 +146,26 @@ fn the_page_and_its_api_answer_with_the_store_s_numbers() {
     // No energy table in this home: no estimate anywhere.
     assert_eq!(get_json(&ui, "/api/meta")["energy"]["usable"], false);
     assert!(get_json(&ui, "/api/report?since=0&by=model")[0].get("estimate").is_none());
+    // The footprint still has the built-in methods: every token is estimated
+    // by response time or list price, and the total matches the groups.
+    let fp = get_json(&ui, "/api/footprint?since=0");
+    let t = &fp["total"];
+    let m = &t["tokens_by_method"];
+    assert_eq!(m["table"], 0, "{fp}");
+    assert_eq!(
+        m["time"].as_i64().unwrap() + m["price"].as_i64().unwrap() + m["none"].as_i64().unwrap(),
+        totals["tokens"].as_i64().unwrap()
+    );
+    assert!(t["co2e_g"]["p5"].as_f64().unwrap() <= t["co2e_g"]["p50"].as_f64().unwrap());
+    assert!(t["co2e_g"]["p50"].as_f64().unwrap() <= t["co2e_g"]["p95"].as_f64().unwrap());
+    let by_model: f64 = fp["by_model"].as_array().unwrap().iter().map(|r| r["co2e_g"]["p50"].as_f64().unwrap()).sum();
+    assert!((by_model - t["co2e_g"]["p50"].as_f64().unwrap()).abs() < 1e-6, "{fp}");
+    assert!(fp["previous"].is_null(), "no window before \"all\"");
+    assert!(fp["assumptions"]["request_power_kw"]["p50"].is_number());
 }
 
 #[test]
-fn with_an_energy_table_each_report_group_carries_its_estimate() {
+fn with_an_energy_table_its_models_are_estimated_from_it() {
     let ui = start_with("energy", |projects| {
         // home/.claude/projects/<dir> -> home/.config/agent-top/energy.toml
         let home = projects.parent().unwrap().parent().unwrap().parent().unwrap();
@@ -167,16 +183,19 @@ fn with_an_energy_table_each_report_group_carries_its_estimate() {
     assert_eq!(meta["energy"]["usable"], true, "{meta}");
     let groups = get_json(&ui, "/api/report?since=0&by=model");
     let g = &groups[0];
-    let e = &g["estimate"];
-    assert_eq!(e["estimated"], true);
+    let f = &g["footprint"];
+    assert_eq!(f["estimated"], true);
     assert_eq!(g["name"], "claude-opus-5", "the fixture's model");
+    // The table lists the model, so it wins over the built-in methods.
+    assert_eq!(f["tokens_by_method"]["table"], g["tokens"], "{g}");
     {
         // 1 Wh per million tokens of every kind: the energy is the token count in millions.
         let wh = g["tokens"].as_f64().unwrap() / 1e6;
-        assert!((e["energy_wh"]["low"].as_f64().unwrap() - wh).abs() < 1e-9, "{g}");
-        assert!((e["co2e_g"]["high"].as_f64().unwrap() - wh / 1000.0 * 400.0).abs() < 1e-9, "{g}");
+        assert!((f["energy_wh"]["p5"].as_f64().unwrap() - wh).abs() < 1e-9, "{g}");
+        assert!((f["co2e_g"]["p95"].as_f64().unwrap() - wh / 1000.0 * 400.0).abs() < 1e-9, "{g}");
     }
-    assert_eq!(e["unestimated_tokens"], 0, "{g}");
+    let fp = get_json(&ui, "/api/footprint?since=0");
+    assert_eq!(fp["total"]["tokens_by_method"]["table"], g["tokens"], "{fp}");
 }
 
 #[test]

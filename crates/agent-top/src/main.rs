@@ -138,9 +138,9 @@ enum Command {
         /// Read only the transcripts on disk, not the local store.
         #[arg(long)]
         no_store: bool,
-        /// Experimental. Add an estimate of CO2e and energy, from the coefficients in
-        /// ~/.config/agent-top/energy.toml. agent-top ships none: no provider
-        /// publishes them. Without the file, shows the token activity alone.
+        /// Experimental. Add the footprint: CO2e, energy and water as a median and a
+        /// 90% interval, from each response's duration (Jegham et al. 2025) or, without
+        /// timings, list price. Models in ~/.config/agent-top/energy.toml use it instead.
         #[arg(long)]
         energy: bool,
     },
@@ -403,7 +403,7 @@ fn main() -> Result<()> {
             None => None,
         };
         let hint = path.is_some() && reader.is_none();
-        let rep = report::build(since, *by, reader, hint);
+        let rep = report::build(since, *by, reader, hint, *energy);
         let table = energy.then(agent_top_core::energy::table);
         for w in table.iter().flat_map(|t| &t.warnings) {
             eprintln!("agent-top: {w}");

@@ -358,9 +358,12 @@ def shoot(port):
                 page.click("#report-by button[data-by='model']")
                 page.wait_for_selector("#report table")
                 page.wait_for_timeout(300)
-                page.wait_for_selector("#energy .kpi")
-                page.wait_for_timeout(300)
                 page.screenshot(path=str(OUT / "ui-report.png"), clip={"x": 0, "y": 0, "width": 1280, "height": 1180})
+                page.click("#tab-footprint")
+                page.wait_for_selector("#footprint .fp-kpis")
+                page.wait_for_timeout(300)
+                page.mouse.move(0, 0)
+                page.screenshot(path=str(OUT / "ui-footprint.png"), full_page=True)
                 page.click("#tab-sessions")
                 page.wait_for_selector("#sessions table")
                 # The detail opens in a side panel that scrolls on its own, so
@@ -386,20 +389,6 @@ def shoot(port):
         browser.close()
 
 
-ENERGY_TABLE = """[grid]
-gco2e_per_kwh = [94, 420]
-source = "Google 2024 market-based (arXiv 2508.15734) to a US grid average"
-checked = "2026-11-28"
-
-[models."claude-opus-5-5"]
-input = [0, 390]
-cache_write = [0, 490]
-cache_read = [0, 39]
-output = [1950, 28000]
-source = "low: price-scaled output only; high: price-scaled input and cache, EcoLogits output at Claude 3 Opus size"
-checked = "2026-11-28"
-"""
-
 DEMO = ROOT / "docs/demo"
 GIF = ROOT / "docs/ui-demo.gif"
 WEB = ROOT / "crates/agent-top/web"
@@ -423,9 +412,12 @@ def shoot_home(port):
             page.screenshot(path=str(OUT / f"home-{name}.png"))
 
         page.goto(f"http://127.0.0.1:{port}/#report/model")
-        page.wait_for_selector("#energy .kpi")
         page.wait_for_selector("#report table")
         shot("report")
+        page.goto(f"http://127.0.0.1:{port}/#footprint")
+        page.reload()
+        page.wait_for_selector("#footprint .fp-kpis")
+        shot("footprint")
         page.goto(f"http://127.0.0.1:{port}/#sessions")
         page.wait_for_selector("#sessions table")
         page.select_option("#harness", "otel")
@@ -470,7 +462,7 @@ def export(port):
     for days in (7, 30, 90, 0):
         for harness in [""] + [h["harness"] for h in meta["harnesses"]]:
             since = now - days * DAY_MS if days else 0
-            for path in ("overview", "tools", "mcp", "sessions"):
+            for path in ("overview", "tools", "mcp", "sessions", "footprint"):
                 put(f"{path}-{days}-{key(harness)}", get(path, since=since, harness=harness))
             for by in ("harness", "model", "project", "day"):
                 put(f"report-{days}-{key(harness)}-{by}", get("report", since=since, harness=harness, by=by))
@@ -821,13 +813,10 @@ def main():
     DB_DIR.mkdir(parents=True)
     db = DB_DIR / "agent-top.db"
     home = Path(tempfile.mkdtemp())
-    # The energy table from docs/energy.md, so the Report tab shows its CO2e
-    # section. It has an entry for one of the demo's models only, as a real
-    # table would: the others show as unestimated.
-    energy = DB_DIR / "energy.toml"
-    energy.write_text(ENERGY_TABLE)
-    env = {**os.environ, "HOME": str(home), "XDG_DATA_HOME": str(home), "AGENT_TOP_NO_UPDATE_CHECK": "1",
-           "AGENT_TOP_ENERGY": str(energy)}
+    # No energy table: the Footprint tab shows what a fresh install shows, the
+    # built-in methods. The empty home also hides any table on this machine.
+    env = {**os.environ, "HOME": str(home), "XDG_DATA_HOME": str(home), "XDG_CONFIG_HOME": str(home), "AGENT_TOP_NO_UPDATE_CHECK": "1"}
+    env.pop("AGENT_TOP_ENERGY", None)
     # An empty home: sync finds no transcripts and only creates the schema.
     subprocess.run([BIN, "sync", "--db", str(db)], env=env, check=True, stdout=subprocess.DEVNULL)
     print(f"seeded {seed(db)} sessions into {db}")

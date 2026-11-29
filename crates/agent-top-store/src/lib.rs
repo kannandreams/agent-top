@@ -27,7 +27,7 @@ pub const WRITER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 mod query;
 mod telemetry;
-pub use query::{Column, Described, QueryResult, Reader, StoredSession, Value};
+pub use query::{Column, Described, QueryResult, Reader, StoredSession, TIMING_SQL, Value};
 pub use telemetry::Received;
 
 const SCHEMA_V1: &str = "

@@ -1,5 +1,5 @@
 ---
-description: "agent-top ui serves a read-only web view of the local store on this machine, in four tabs: an overview of cost, a report by harness, model, project or day, the sessions with their detail, and tool latency."
+description: "agent-top ui serves a read-only web view of the local store on this machine, in five tabs: an overview of cost, a report by harness, model, project or day, an estimate of the footprint, the sessions with their detail, and tool latency."
 ---
 
 # Web view
@@ -29,13 +29,21 @@ The page has four tabs: **Overview**, **Report**, **Sessions** and **Tools**. Th
 | Overview | Cost by day | one column per day, stacked by harness; **Table** shows the same numbers as rows |
 | Overview | Cost by project, cost by model | the ten most expensive |
 | Report | Report | one row per harness, model, project or day, the groups `agent-top report` prints: sessions, turns, tool calls, input, cache write, cache read, output, tokens, cache hit, cost and unpriced tokens, with a total row; select a heading to sort, **CSV** to download the rows |
-| Report | CO2e and energy (experimental) | with an [energy table](../energy.md): the estimate's totals, its share from cache reads, CO2e by day from its low to its high bound, and CO2e and energy columns in the report; without one, how to add it |
+| Report | CO2e and energy (experimental) | the median CO2e and energy of each row, from the [footprint](../energy.md); **CSV** adds the 5th and 95th percentiles |
+| Footprint (experimental) | Totals | CO2e as a median with its 90% interval and the change on the period before, energy, water, model time, and the share of tokens estimated |
+| Footprint | How the methods compare | each method's energy for the period on one logarithmic axis: response time, list price, your table if you have one, and the per-prompt figures for reference |
+| Footprint | CO2e by day | the median as a column and the 90% interval as a whisker; a session counts on the days its responses ran |
+| Footprint | Where it comes from, heaviest sessions | shares of the median by model, project or harness, and the ten sessions with the most CO2e, each opening its detail |
+| Footprint | Put another way | kilometres driven, a tree seedling's growth and Arctic sea ice, at the median, when the interval is within 5× |
+| Footprint | Exact, estimated and left out | what is counted, what is assumed and what is not in the figure |
 | Tools | Tool latency | calls, errors, p50, p95 and the longest call for each tool |
 | Tools | MCP servers | calls and errors per server, when any session used one |
 | Sessions | Sessions | the 200 most recent, with a count on those that ran subagents; select one for its detail |
 | Sessions | Session detail | in a panel on the right: its facts, its context timeline, its turns with duration, tool calls and errors, and a waterfall of the spans in the selected turn |
 | Sessions | Context timeline | the prompt each model response read, with a rule at each compaction, a table of the compactions, and what filled the context before the selected one |
 | Sessions | Run graph | in a session that used subagents: the main agent's turns as a trunk, and each subagent as a branch from the call that spawned it to its return |
+
+![The Footprint tab: CO2e with its interval and the change on the period before, the methods compared on a log scale, CO2e by day with whiskers, shares by model, the heaviest sessions, comparisons, and what is exact, estimated and left out](../screenshots/ui-footprint.png)
 
 ![A session's detail: its facts, its turns, and the waterfall of the newest finished turn](../screenshots/ui-session.png)
 

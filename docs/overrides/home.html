@@ -118,48 +118,48 @@
   </svg>
   <div class="pad">
     <div class="sec-head">
-      <div><span class="badge"><b></b>Energy and CO2e <em class="exp">Experimental</em></span><h2 style="margin-top:18px">What your tokens cost the planet.</h2></div>
-      <p>agent-top turns the tokens it already counts into a CO2e and energy range, from coefficients you choose and cite. For scale, the example range below is set against things you can picture.</p>
+      <div><span class="badge"><b></b>Footprint <em class="exp">Experimental</em></span><h2 style="margin-top:18px">What your tokens cost the planet.</h2></div>
+      <p>agent-top times every response your agents wait for and estimates the energy, CO2e and water behind it, as a median and a 90% interval, from published research. No setup. The Footprint tab in <a href="{{ 'store/ui/' | url }}">agent-top ui</a> shows it beside the change on the period before.</p>
     </div>
     <div class="eco-tools">
       <div class="seg" role="group" aria-label="Period"><button type="button" data-p="7" aria-pressed="false">7 days</button><button type="button" data-p="30" aria-pressed="true">30 days</button><button type="button" data-p="90" aria-pressed="false">90 days</button></div>
-      <span class="mono">Example store, invented numbers</span>
+      <span class="mono">Example, invented numbers</span>
     </div>
     <div class="eco-grid">
       <div>
-        <span class="mono" id="e-head">Last 30 days · 5.05B tokens</span>
-        <div class="big"><span id="e-co2">22–100</span><small>kg CO2e</small></div>
+        <span class="mono" id="e-head">Last 30 days · 40h of model time</span>
+        <div class="big"><span id="e-co2">8.6</span><small>kg CO2e, median</small></div>
         <div class="trend"><span id="e-arrow">▲</span><span id="e-trend">22% more than the 30 days before</span></div>
         <div class="rangebar" aria-hidden="true"><i class="lo"></i><i class="hi"></i></div>
-        <div class="sub"><span id="e-kwh">238 kWh</span>, 82% of it from cache reads. Solid to the low bound, hatched to the high one.</div>
+        <div class="sub">90% interval <span id="e-range">4.6–17</span> kg, from <span id="e-kwh">30 kWh</span>.</div>
       </div>
       <div>
         <div class="equiv">
           <svg class="icon" viewBox="0 0 52 52" aria-hidden="true"><path class="soft" d="M6 34h40v6H6z"/><path d="M6 34h40v6H6zM12 34l6-10h16l6 10"/><circle cx="15" cy="41" r="4" fill="#f8f9fa"/><circle cx="37" cy="41" r="4" fill="#f8f9fa"/></svg>
-          <div><div class="v" id="e-km">90–410 km</div><div class="d">driven in an average petrol car</div><div class="s">EPA, 393 g per mile</div></div>
+          <div><div class="v" id="e-km">35 km</div><div class="d">driven in an average petrol car</div><div class="s" id="e-km-r">EPA, 393 g per mile</div></div>
         </div>
         <div class="equiv">
           <svg class="icon" viewBox="0 0 52 52" aria-hidden="true"><path d="M26 46V30"/><g class="grow"><circle class="soft" cx="26" cy="20" r="12"/><circle cx="26" cy="20" r="12"/></g><path d="M14 46h24"/></svg>
-          <div><div class="v" id="e-seed">0.4–1.7 seedlings</div><div class="d">grown for ten years to take it back</div><div class="s">EPA, 60 kg per urban seedling</div></div>
+          <div><div class="v" id="e-seed">520 days</div><div class="d" id="e-seed-d">of one urban tree seedling's growth to take it back</div><div class="s">EPA, 60 kg per seedling over ten years</div></div>
         </div>
       </div>
       <div>
         <div class="equiv">
           <svg class="icon" viewBox="0 0 52 52" aria-hidden="true"><path d="M2 38c6-3 10 3 16 0s10-3 16 0 10 3 16 0"/><path class="ice-melt soft" d="M10 32l6-14 10 4 8-8 8 18z"/><path class="ice-melt" d="M10 32l6-14 10 4 8-8 8 18z"/></svg>
-          <div><div class="v" id="e-ice">1–5 sheets of A4</div><div class="d">of September Arctic sea ice, <span id="e-m2">0.07–0.3</span> m²</div><div class="s">Notz and Stroeve 2016, 3 m² per tonne</div></div>
+          <div><div class="v" id="e-ice">0.4 sheets of A4</div><div class="d">of September Arctic sea ice, <span id="e-m2">0.03</span> m²</div><div class="s">Notz and Stroeve 2016, 3 m² per tonne</div></div>
         </div>
         <div class="equiv">
           <svg class="icon" viewBox="0 0 52 52" aria-hidden="true"><path class="soft" d="M14 34c4 3 20 3 24 0a12 12 0 0 1-24 0z"/><path d="M26 6c8 12 14 19 14 27a14 14 0 0 1-28 0c0-8 6-15 14-27z"/></svg>
-          <div><div class="v" id="e-water">≈ 86 litres</div><div class="d">of data-centre cooling water</div><div class="s">at 0.36 L per kWh, an example figure</div></div>
+          <div><div class="v" id="e-water">158 litres</div><div class="d">of water, most of it for generating the electricity</div><div class="s">the host's on-site and off-site water per kWh</div></div>
         </div>
       </div>
     </div>
     <div class="truth">
-      <div><h4><i style="background:var(--ink)"></i>Counted exactly</h4><ul><li>Tokens per model, per session</li><li>Cache reads, writes and output, split</li><li>When each session ran, and in which project</li></ul></div>
-      <div><h4><i style="background:repeating-linear-gradient(135deg,var(--ink) 0 3px,transparent 3px 6px);border:1px solid var(--ink)"></i>Estimated, as a range</h4><ul><li>Energy per token, from your table</li><li>Grid carbon intensity</li><li>Data-centre overhead (PUE)</li></ul></div>
-      <div><h4><i style="border:1px dashed var(--ink)"></i>Not published by anyone</h4><ul><li>Energy of a Claude or GPT token</li><li>What a cache read costs</li><li>Which region served a request</li></ul></div>
+      <div><h4><i style="background:var(--ink)"></i>Counted exactly</h4><ul><li>How long each response took</li><li>Tokens per model, per session</li><li>When each session ran, and in which project</li></ul></div>
+      <div><h4><i style="background:repeating-linear-gradient(135deg,var(--ink) 0 3px,transparent 3px 6px);border:1px solid var(--ink)"></i>Estimated, with an interval</h4><ul><li>A request's share of an inference server</li><li>The host's overhead, grid and water</li><li>List price, where a response has no timing</li></ul></div>
+      <div><h4><i style="border:1px dashed var(--ink)"></i>Left out</h4><ul><li>Training the models</li><li>Manufacturing the hardware</li><li>Idle capacity, this machine and the network</li></ul></div>
     </div>
-    <p class="eco-note">agent-top ships no coefficients: you write ~/.config/agent-top/energy.toml with a source for each figure.</p>
+    <p class="eco-note">From Jegham et al. 2025, "How Hungry is AI?". Your own figures in ~/.config/agent-top/energy.toml take over for the models they list. <a href="{{ 'energy/' | url }}">How it works</a></p>
   </div>
 </section>
 
@@ -188,7 +188,7 @@
 <footer class="row">
   <div><a class="brand" href="{{ '.' | url }}" style="color:var(--ink)"><svg aria-hidden="true"><use href="#logo"/></svg>agent-top</a><p class="mono" style="margin-top:10px">MIT licensed. Built with Rust.</p></div>
   <div><h5>Using</h5><a href="{{ 'getting-started/' | url }}">Getting started</a><a href="{{ 'live-view/' | url }}">Live view</a><a href="{{ 'views-and-panes/' | url }}">Views and panes</a><a href="{{ 'context-timeline/' | url }}">Context timeline</a><a href="{{ 'trace/' | url }}">Tool trace</a><a href="{{ 'replay/' | url }}">Replay</a></div>
-  <div><h5>Cost</h5><a href="{{ 'report/' | url }}">Report</a><a href="{{ 'prices/' | url }}">Prices</a><a href="{{ 'accounting/' | url }}">Accounting</a><a href="{{ 'energy/' | url }}">Energy and CO2e</a></div>
+  <div><h5>Cost</h5><a href="{{ 'report/' | url }}">Report</a><a href="{{ 'prices/' | url }}">Prices</a><a href="{{ 'accounting/' | url }}">Accounting</a><a href="{{ 'energy/' | url }}">Footprint</a></div>
   <div><h5>Local store</h5><a href="{{ 'store/sync/' | url }}">Sync</a><a href="{{ 'store/query/' | url }}">Query</a><a href="{{ 'store/ui/' | url }}">Web view</a><a href="{{ 'store/telemetry/' | url }}">Telemetry</a><a href="{{ 'store/schema/' | url }}">Schema</a></div>
   <div><h5>Project</h5><a href="{{ 'blog/' | url }}">Blog</a><a href="{{ 'changelog/' | url }}">Changelog</a><a href="{{ 'harnesses/' | url }}">Harnesses</a><a href="{{ 'security/' | url }}">Security</a><a href="https://github.com/kannandreams/agent-top">GitHub</a><a href="https://crates.io/crates/agent-top">crates.io</a></div>
 </footer>
@@ -204,22 +204,27 @@ document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click
   document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', x === b));
   document.querySelectorAll('.panel').forEach(p => p.hidden = p.dataset.panel !== b.dataset.p);
 }));
-// sustainability: one CO2e range per period drives every figure; the trend against the previous period sets the text colour
-const P = { 7: { lo: 5.1, hi: 23, kwh: 55, tok: 1.18, chg: -12 }, 30: { lo: 22, hi: 100, kwh: 238, tok: 5.05, chg: 22 }, 90: { lo: 66, hi: 300, kwh: 714, tok: 15.2, chg: 8 } };
-const f = n => n >= 100 ? Math.round(n).toLocaleString() : n >= 10 ? String(Math.round(n)) : n.toFixed(1);
+// Footprint: one median per period drives every figure. The interval and the
+// energy follow from the product's own factors: 0.53x to 2.0x the median
+// (batch 4 to 16), 0.287 kg per kWh and 5.27 L per kWh (AWS, Jegham et al.).
+const P = { 7: { co2: 2.1, chg: -12 }, 30: { co2: 8.6, chg: 22 }, 90: { co2: 24.8, chg: 8 } };
+const f = n => n >= 100 ? Math.round(n).toLocaleString() : n >= 10 ? String(Math.round(n)) : String(Number(n.toPrecision(2)));
 const $ = id => document.getElementById(id), eco = document.querySelector('.eco');
-function period(d) { const p = P[d], up = p.chg > 0;
+function period(d) { const p = P[d], up = p.chg > 0, kwh = p.co2 / 0.287;
   eco.classList.toggle('up', up);
-  $('e-head').textContent = `Last ${d} days · ${p.tok.toFixed(2)}B tokens`;
-  $('e-co2').textContent = f(p.lo) + '–' + f(p.hi);
+  $('e-head').textContent = `Last ${d} days · ${Math.round(kwh / 0.743)}h of model time`;
+  $('e-co2').textContent = f(p.co2);
+  $('e-range').textContent = f(p.co2 * 0.534) + '–' + f(p.co2 * 2.0);
   $('e-arrow').textContent = up ? '▲' : '▼';
   $('e-trend').textContent = `${Math.abs(p.chg)}% ${up ? 'more' : 'less'} than the ${d} days before`;
-  $('e-kwh').textContent = f(p.kwh) + ' kWh';
-  $('e-km').textContent = f(p.lo / .2442) + '–' + f(p.hi / .2442) + ' km';
-  $('e-seed').textContent = f(p.lo / 60) + '–' + f(p.hi / 60) + ' seedlings';
-  $('e-ice').textContent = f(p.lo * .003 / .0624) + '–' + f(p.hi * .003 / .0624) + ' sheets of A4';
-  $('e-m2').textContent = (p.lo * .003).toFixed(2) + '–' + (p.hi * .003).toFixed(2);
-  $('e-water').textContent = '≈ ' + f(p.kwh * .36) + ' litres'; }
+  $('e-kwh').textContent = f(kwh) + ' kWh';
+  $('e-km').textContent = f(p.co2 / .2442) + ' km';
+  const seedlings = p.co2 / 60;
+  $('e-seed').textContent = seedlings >= 1 ? f(seedlings) + ' seedlings' : f(p.co2 / (60 / 3652.5)) + ' days';
+  $('e-seed-d').textContent = seedlings >= 1 ? 'of urban trees grown for ten years to take it back' : "of one urban tree seedling's growth to take it back";
+  $('e-ice').textContent = f(p.co2 * .003 / .0624) + ' sheets of A4';
+  $('e-m2').textContent = f(p.co2 * .003);
+  $('e-water').textContent = f(kwh * 5.27) + ' litres'; }
 document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => {
   document.querySelectorAll('.seg button').forEach(x => x.setAttribute('aria-pressed', x === b)); period(b.dataset.p); }));
 period(30);

@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- `agent-top ui` has a Footprint tab (experimental). It shows:
+  - CO2e, energy and water, each as a median with a 90% interval;
+  - the change on the period before;
+  - the methods compared;
+  - CO2e by day;
+  - shares by model, project and harness;
+  - the heaviest sessions;
+  - what the figure leaves out. ([#116](https://github.com/kannandreams/agent-top/pull/116))
+
+### Changed
+- `agent-top report --energy` estimates every timed or priced session with no setup: response time × server power from published research (Jegham et al. 2025), or list price where there is no timing. `--json` adds a `footprint` object with `{p5, p50, p95}` figures. ([#116](https://github.com/kannandreams/agent-top/pull/116))
+- The Report tab's CO2e and energy columns show the median footprint of every row. Models listed in `energy.toml` still use your figures. ([#116](https://github.com/kannandreams/agent-top/pull/116))
+
 ## [0.31.0] - 2026-11-28
 
 ### Highlights

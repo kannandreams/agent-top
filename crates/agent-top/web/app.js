@@ -8,8 +8,8 @@ const DAY = 86400000;
 const HARNESS_SLOTS = ["claude", "codex", "opencode", "gemini", "kodelet", "otel"];
 // open: the session shown in the side panel, as "<harness>/<id>", or null.
 // tab: the view shown; by and sort: the Report tab's grouping and order.
-const TABS = ["overview", "report", "sessions", "tools"];
-const state = { range: "30", harness: "", open: null, tab: "overview", by: "harness", sort: null };
+const TABS = ["overview", "report", "footprint", "sessions", "tools"];
+const state = { range: "30", harness: "", open: null, tab: "overview", by: "harness", sort: null, share: "model" };
 
 // ---- small helpers -------------------------------------------------------
 
@@ -880,12 +880,10 @@ const reportCols = () => [
   { key: "sessions", label: "Sessions", num: true },
   { key: "tokens", label: "Tokens", num: true, fmt: compact },
   { key: "cost_usd", label: "Cost", num: true, cls: "cost", fmt: (v, r) => usd(v) + (r.unpriced_tokens > 0 ? "+" : "") },
-  ...(energyOn() ? [
-    { key: "co2e", label: "CO2e (est.)", num: true, cls: "est", value: (r) => mid(r.estimate, "co2e_g"), fmt: (_, r) => estText(r.estimate, "co2e_g", grams),
-      csv: (r) => lowHigh(r.estimate, "co2e_g"), csvHead: ["co2e_g_low", "co2e_g_high"] },
-    { key: "energy", label: "Energy (est.)", num: true, cls: "est", value: (r) => mid(r.estimate, "energy_wh"), fmt: (_, r) => estText(r.estimate, "energy_wh", wattHours),
-      csv: (r) => lowHigh(r.estimate, "energy_wh"), csvHead: ["energy_wh_low", "energy_wh_high"] },
-  ] : []),
+  { key: "co2e", label: "CO2e (est.)", num: true, cls: "est", value: (r) => fpMid(r, "co2e_g"), fmt: (v) => (v ? one(v, G) : "-"),
+    csv: (r) => fpCsv(r, "co2e_g"), csvHead: ["co2e_g_p5", "co2e_g_p50", "co2e_g_p95"] },
+  { key: "energy", label: "Energy (est.)", num: true, cls: "est", value: (r) => fpMid(r, "energy_wh"), fmt: (v) => (v ? one(v, WH) : "-"),
+    csv: (r) => fpCsv(r, "energy_wh"), csvHead: ["energy_wh_p5", "energy_wh_p50", "energy_wh_p95"] },
   { key: "share", label: "Share of cost", num: true, cls: "share", value: (r) => (reportTotalCost > 0 ? (r.cost_usd || 0) / reportTotalCost : 0), node: (v) => meter(v, 12) },
   { key: "turns", label: "Turns", num: true },
   { key: "tool_calls", label: "Tool calls", num: true },
@@ -897,116 +895,270 @@ const reportCols = () => [
   { key: "unpriced_tokens", label: "Unpriced", num: true, fmt: (v) => (v > 0 ? compact(v) : "-") },
 ];
 
-// ---- energy and CO2e (RFC-111): only from the user's own table -------------------
+// ---- footprint (RFC-112): named methods, a median and a 90% interval ------------
+//
+// Every figure here is an estimate from /api/footprint: a median and the 5th
+// and 95th percentiles. The page never shows one without the other or without
+// its method.
 
-const energyOn = () => !!(state.energy && state.energy.usable);
-const mid = (e, k) => (e && e.estimated_tokens > 0 ? (e[k].low + e[k].high) / 2 : null);
-const lowHigh = (e, k) => (e && e.estimated_tokens > 0 ? [e[k].low, e[k].high] : ["", ""]);
-// A range in one unit, picked by the high bound so both ends share it.
-function scaledRange(r, units) {
-  const [k, u] = r.high >= 1e6 ? [1e6, units[2]] : r.high >= 1e3 ? [1e3, units[1]] : [1, units[0]];
-  const lo = r.low / k, hi = r.high / k, d = hi >= 100 ? 0 : 1;
-  const f = (v) => v.toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d });
-  return (Math.abs(hi - lo) < 1e-9 ? f(lo) : `${f(lo)}–${f(hi)}`) + " " + u;
+const DOCS = "https://agenttop.dev/energy/";
+const G = ["g", "kg", "t"], WH = ["Wh", "kWh", "MWh"], L = ["L", "m³", "ML"];
+// A value or a range in one unit, picked by the larger figure so both ends share it.
+function inUnit(lo, hi, units) {
+  const [k, u] = hi >= 1e6 ? [1e6, units[2]] : hi >= 1e3 ? [1e3, units[1]] : [1, units[0]];
+  const a = lo / k, b = hi / k, d = b >= 100 ? 0 : b >= 10 ? 1 : 2;
+  const f = (v) => v.toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: Math.min(d, 1) });
+  return (Math.abs(b - a) < 1e-9 * Math.max(1, b) ? f(a) : `${f(a)}–${f(b)}`) + " " + u;
 }
-const grams = (r) => scaledRange(r, ["g", "kg", "t"]);
-const wattHours = (r) => scaledRange(r, ["Wh", "kWh", "MWh"]);
-const estText = (e, k, f) => (e && e.estimated_tokens > 0 ? f(e[k]) : "-");
-function sumEstimates(rows) {
-  const z = () => ({ low: 0, high: 0 });
-  const t = { co2e_g: z(), energy_wh: z(), cache_read_wh: z(), estimated_tokens: 0, unestimated_tokens: 0 };
-  for (const r of rows) {
-    const e = r.estimate; if (!e) continue;
-    for (const k of ["co2e_g", "energy_wh", "cache_read_wh"]) { t[k].low += e[k].low; t[k].high += e[k].high; }
-    t.estimated_tokens += e.estimated_tokens; t.unestimated_tokens += e.unestimated_tokens;
+const one = (v, units) => inUnit(v, v, units);
+const span = (q, units) => inUnit(q.p5, q.p95, units);
+const fpMid = (r, k) => (r.footprint && r.footprint[k] ? r.footprint[k].p50 : null);
+const fpCsv = (r, k) => (r.footprint && r.footprint[k] ? [r.footprint[k].p5, r.footprint[k].p50, r.footprint[k].p95] : ["", "", ""]);
+function sumFootprints(rows) {
+  const z = () => ({ p5: 0, p50: 0, p95: 0 });
+  const t = { co2e_g: z(), energy_wh: z() };
+  for (const r of rows) for (const k of ["co2e_g", "energy_wh"]) {
+    const q = r.footprint && r.footprint[k]; if (!q) continue;
+    t[k].p5 += q.p5; t[k].p50 += q.p50; t[k].p95 += q.p95;
   }
   return t;
 }
+const pct = (n, of) => (of > 0 ? Math.round((n / of) * 100) : 0);
+// A share as text: "<1" rather than a 0 that hides a real part.
+const pctText = (n, of) => (n > 0 && pct(n, of) === 0 ? "<1" : String(pct(n, of)));
+const methodTokens = (f) => { const m = f.tokens_by_method; return m.table + m.time + m.price + m.none; };
+const METHOD = { time: "response time", price: "list price", table: "your table", none: "unestimated" };
 
-const DOCS = "https://agenttop.dev/energy/";
+// The change against the window of the same length before, worded by size:
+// a percentage up to 3×, a multiple beyond it.
+function change(now, before, days) {
+  if (!days) return { text: "Pick 7, 30 or 90 days to compare with the period before.", cls: "" };
+  if (!(before > 0)) return { text: `Nothing in the ${days} days before to compare with.`, cls: "" };
+  const r = now / before;
+  const text = r >= 3 ? `${r.toFixed(r >= 10 ? 0 : 1)}× the ${days} days before`
+    : `${r >= 1 ? "+" : "−"}${Math.abs(Math.round((r - 1) * 100))}% on the ${days} days before`;
+  return { text, cls: r > 1.005 ? "up" : r < 0.995 ? "down" : "", ratio: r };
+}
 
-// Above the report: the estimate's totals and a CO2e range per day, or, with
-// no table, how to add one.
-function energyPanel(rows, days) {
-  const box = document.getElementById("energy");
-  const en = state.energy || {};
-  const link = (text) => el("a", { href: DOCS, target: "_blank", rel: "noopener", text });
-  if (!en.usable) {
-    const why = (en.warnings || [])[0];
-    box.replaceChildren(el("section", { class: "card callout" },
-      el("div", { class: "callout-mark", "aria-hidden": "true" }, leaf()),
-      el("div", {},
-        el("h2", { text: "Add a CO2e estimate" }, el("span", { class: "exp", text: "Experimental" })),
-        el("p", { text: `No provider publishes energy per token, so agent-top ships no figure of its own. Write the coefficients you trust to ${en.path || "~/.config/agent-top/energy.toml"}, with a source for each, and this tab shows CO2e and energy for every row.` }),
-        why ? el("p", { class: "err", text: why }) : null,
-        el("p", {}, link("Published figures and how to write the table")))));
+function footprint(d) {
+  state.fp = d;
+  const box = document.getElementById("footprint");
+  const t = d.total;
+  if (!d.sessions) { box.replaceChildren(el("div", { class: "empty", text: "No sessions in this range." })); return; }
+  if (!(t.co2e_g.p95 > 0)) {
+    box.replaceChildren(el("section", { class: "card" }, el("h2", { text: "Nothing to estimate" }),
+      el("p", { class: "foot-note", text: "No session in this range has response timings or priced tokens, and no model is in an energy table." })));
     return;
   }
-  const t = sumEstimates(rows);
-  const share = (k) => (t.energy_wh[k] > 0 ? t.cache_read_wh[k] / t.energy_wh[k] : 0);
-  const kpi = (label, value, sub, hero) => el("div", { class: "kpi" + (hero ? " hero-soft" : "") }, el("div", { class: "label", text: label }),
-    el("div", { class: "value", text: value }), sub ? el("div", { class: "sub", text: sub }) : null);
-  const missing = rows.length && t.unestimated_tokens > 0;
-  const cards = el("div", { class: "kpis energy-kpis" },
-    kpi("CO2e, estimated", t.estimated_tokens ? grams(t.co2e_g) : "-", `at ${scaledRange(en.grid, ["g", "kg", "t"])} CO2e per kWh`, true),
-    kpi("Energy, estimated", t.estimated_tokens ? wattHours(t.energy_wh) : "-", "watt-hours from your table"),
-    kpi("From cache reads", t.estimated_tokens ? `${Math.round(share("low") * 100)}–${Math.round(share("high") * 100)}%` : "-", "of the energy; unmeasured by any source"),
-    kpi("Unestimated tokens", missing ? compact(t.unestimated_tokens) : "0", missing ? "on models with no entry in your table" : "every model has an entry"));
-  const chart = el("section", { class: "card" },
-    el("div", { class: "card-head" }, el("h2", { text: "CO2e by day, estimated" }, el("span", { class: "exp", text: "Experimental" })),
-      el("div", { class: "legend" }, el("span", {}, el("i", { class: "k-low" }), "low bound"), el("span", {}, el("i", { class: "k-high" }), "up to the high bound"))),
-    co2eChart(days),
-    el("p", { class: "foot-note" }, `From ${en.path}. The grid figure's source: ${en.grid_source || "-"}. Every model's source is in `,
-      el("code", { text: "agent-top report --energy --json" }), ". ", link("How the estimate works")));
-  box.replaceChildren(cards, chart);
+  box.replaceChildren(headline(d), methods(d), byDay(d),
+    el("div", { class: "grid2 fp-pair" }, el("section", { class: "card", id: "fp-shares" }), heaviest(d)),
+    comparisons(d), truth(d));
+  shares(d);
 }
 
-function leaf() {
-  const s = svg("svg", { viewBox: "0 0 20 20" });
-  s.append(svg("path", { d: "M4 16c0-7 5-11 12-12-1 7-5 12-12 12zM4 16l6-6" }));
-  return s;
+function headline(d) {
+  const t = d.total, days = Number(state.range);
+  const prev = d.previous && d.previous.footprint;
+  const c = change(t.co2e_g.p50, prev ? prev.co2e_g.p50 : 0, days);
+  const tokens = methodTokens(t);
+  const kpi = (label, value, sub, extra, cls) => el("div", { class: "kpi" + (cls ? " " + cls : "") }, el("div", { class: "label", text: label }),
+    el("div", { class: "value", text: value }), sub ? el("div", { class: "sub", text: sub }) : null, extra || null);
+  const hero = el("div", { class: "kpi hero fp-hero" },
+    el("div", { class: "label" }, "CO2e, estimated", el("span", { class: "exp", text: "Experimental" })),
+    el("div", { class: "value", text: one(t.co2e_g.p50, G) }),
+    el("div", { class: "sub", text: `median; 90% interval ${span(t.co2e_g, G)}` }),
+    el("div", { class: "fp-change " + c.cls }, el("span", { class: "arrow", "aria-hidden": "true", text: c.cls === "up" ? "▲" : c.cls === "down" ? "▼" : "" }), c.text),
+    prev && days ? el("div", { class: "sub", text: `${compact(t.responses_timed)} timed responses against ${compact(prev.responses_timed)} in the ${days} days before.` }) : null);
+  const covered = tokens - t.tokens_by_method.none;
+  return el("section", { class: "kpis fp-kpis", "aria-label": "Footprint totals" },
+    hero,
+    kpi("Energy, estimated", one(t.energy_wh.p50, WH), `90%: ${span(t.energy_wh, WH)}`),
+    kpi("Water, estimated", one(t.water_l.p50, L), `90%: ${span(t.water_l, L)}, most of it for generating the electricity`),
+    kpi("Model time", dur(Math.round(t.inference_hours * 3600000)), `${compact(t.responses_timed)} timed responses, each capped at 10 minutes`),
+    kpi("Estimated", pct(covered, tokens) + "%", `of ${compact(tokens)} tokens: ` + ["time", "price", "table"].filter((k) => t.tokens_by_method[k] > 0)
+      .map((k) => `${METHOD[k]} ${pctText(t.tokens_by_method[k], tokens)}%`).join(", "), meter(tokens ? covered / tokens : 0, 24), covered < tokens ? "warn" : ""));
 }
 
-// One bar per day: solid to the low bound, lighter up to the high bound, so
-// the uncertainty is the picture rather than a footnote.
-function co2eChart(days) {
-  const box = el("div", { class: "chart" });
-  const pts = (days || []).filter((d) => d.estimate && d.estimate.estimated_tokens > 0).map((d) => ({ day: d.name, r: d.estimate.co2e_g })).sort((a, b) => (a.day < b.day ? -1 : 1));
-  if (!pts.length) { box.append(el("div", { class: "empty", text: "No estimated tokens in this range." })); return box; }
-  const first = Date.parse(pts[0].day + "T00:00:00Z"), last = Date.parse(pts[pts.length - 1].day + "T00:00:00Z");
-  const by = new Map(pts.map((p) => [p.day, p.r]));
-  const all = [];
-  for (let d = first; d <= last; d += DAY) all.push(new Date(d).toISOString().slice(0, 10));
-  const maxHigh = Math.max(...pts.map((p) => p.r.high));
-  const [k, unit] = maxHigh >= 1e6 ? [1e6, "t"] : maxHigh >= 1e3 ? [1e3, "kg"] : [1, "g"];
-  const stepV = niceStep(maxHigh / k), ticks = Math.max(1, Math.ceil(maxHigh / k / stepV)), max = stepV * ticks;
-  const W = Math.max(320, document.getElementById("main").clientWidth - 80 || 800), H = 220, L = 56, R = 8, T = 10, B = 28;
-  const band = (W - L - R) / all.length, bw = Math.max(2, Math.min(22, band - 2));
-  const y = (v) => T + (H - T - B) * (1 - v / max);
-  const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Estimated CO2e by day, low and high bounds" });
+// Each method's energy for the period on one logarithmic axis, so where they
+// agree, and by how much, is the picture.
+function methods(d) {
+  const m = d.total.methods, tokens = methodTokens(d.total) || 1;
+  const rows = [];
+  if (m.time.tokens > 0) rows.push({ name: "Response time", note: `${pct(m.time.tokens, tokens)}% of tokens · the headline`, lo: m.time.energy_wh.p5, mid: m.time.energy_wh.p50, hi: m.time.energy_wh.p95, cls: "main" });
+  if (m.price.tokens > 0) rows.push({ name: "List price", note: `${pct(m.price.tokens, tokens)}% of tokens · ${d.assumptions.wh_per_usd} Wh per dollar`, lo: m.price.energy_wh.p50, mid: m.price.energy_wh.p50, hi: m.price.energy_wh.p50 });
+  if (m.table.tokens > 0) rows.push({ name: "Your table", note: `${pct(m.table.tokens, tokens)}% of tokens · ${d.table.path || "energy.toml"}`, lo: m.table.energy_wh.p5, mid: m.table.energy_wh.p50, hi: m.table.energy_wh.p95 });
+  if (m.per_prompt_wh.high > 0) rows.push({ name: "Per chat prompt", note: "reference only · 0.24–0.34 Wh each", lo: m.per_prompt_wh.low, mid: null, hi: m.per_prompt_wh.high, cls: "ref" });
+  const card = el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", { text: "How the methods compare" }), el("span", { class: "note", text: "energy, log scale" })));
+  if (!rows.length) return card;
+  const vals = rows.flatMap((r) => [r.lo, r.hi]).filter((v) => v > 0);
+  const lo = Math.pow(10, Math.floor(Math.log10(Math.min(...vals)))), hi = Math.pow(10, Math.ceil(Math.log10(Math.max(...vals))));
+  const W = Math.max(320, document.getElementById("main").clientWidth - 80 || 800), RH = 46, Lp = 200, Rp = 210, T = 8, B = 26;
+  const H = T + rows.length * RH + B;
+  const x = (v) => Lp + (W - Lp - Rp) * (Math.log10(Math.max(v, lo)) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo));
+  const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Energy by method for the period, logarithmic scale" });
   const grid = svg("g", { class: "grid" }), axis = svg("g", { class: "axis" });
-  for (let i = 0; i <= ticks; i++) {
-    const v = stepV * i;
-    if (i > 0) grid.append(svg("line", { x1: L, x2: W - R, y1: y(v), y2: y(v) }));
-    const t = svg("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end" }); t.textContent = `${+v.toFixed(2)} ${unit}`; axis.append(t);
+  for (let v = lo; v <= hi * 1.0001; v *= 10) {
+    grid.append(svg("line", { x1: x(v), x2: x(v), y1: T, y2: H - B }));
+    const tx = svg("text", { x: x(v), y: H - 8, "text-anchor": "middle" }); tx.textContent = one(v, WH); axis.append(tx);
   }
-  const step = Math.ceil(all.length / Math.max(1, Math.floor((W - L - R) / 72)));
-  all.forEach((d, i) => { if (i % step) return; const t = svg("text", { x: L + band * i + band / 2, y: H - 8, "text-anchor": "middle" }); t.textContent = d.slice(5); axis.append(t); });
   root.append(grid, axis);
-  all.forEach((d, i) => {
-    const r = by.get(d); if (!r) return;
-    const x = L + band * i + (band - bw) / 2;
-    const lo = r.low / k, hi = r.high / k;
-    const hiBar = svg("rect", { class: "co2-high", x, y: y(hi), width: bw, height: Math.max(1, y(0) - y(hi)), rx: Math.min(3, bw / 2) });
-    const loBar = svg("rect", { class: "co2-low", x, y: y(lo), width: bw, height: Math.max(lo > 0 ? 1 : 0, y(0) - y(lo)) });
-    const g = svg("g", {}); g.append(hiBar, loBar);
-    hover(g, grams(r), [[null, d], [null, "low bound solid, high bound light"]]);
+  rows.forEach((r, i) => {
+    const y = T + i * RH + RH / 2;
+    const g = svg("g", { class: "fp-method " + (r.cls || "") });
+    const name = svg("text", { x: 0, y: y - 3, class: "fp-mname" }); name.textContent = r.name;
+    const note = svg("text", { x: 0, y: y + 13, class: "fp-mnote" }); note.textContent = r.note;
+    g.append(name, note);
+    if (r.hi > r.lo) g.append(svg("rect", { class: "fp-span", x: x(r.lo), y: y - 6, width: Math.max(2, x(r.hi) - x(r.lo)), height: 12 }));
+    if (r.mid != null) g.append(svg("rect", { class: "fp-mid", x: x(r.mid) - 1.5, y: y - 10, width: 3, height: 20 }));
+    const val = svg("text", { x: W - Rp + 14, y: y + 4, class: "fp-mval" });
+    val.textContent = r.mid != null ? one(r.mid, WH) + (r.hi > r.lo ? ` (${inUnit(r.lo, r.hi, WH)})` : "") : inUnit(r.lo, r.hi, WH);
+    g.append(val);
+    hover(g, r.mid != null ? one(r.mid, WH) : inUnit(r.lo, r.hi, WH), [[null, r.name], [null, r.note], ...(r.hi > r.lo ? [[null, `90%: ${inUnit(r.lo, r.hi, WH)}`]] : [])]);
     root.append(g);
   });
-  root.append(svg("line", { class: "base", x1: L, x2: W - R, y1: y(0), y2: y(0) }));
-  box.append(root);
-  return box;
+  const t = d.total.methods.time, p = d.total.methods.price;
+  const agree = t.tokens > 0 && p.tokens > 0 && t.tokens === p.tokens && t.energy_wh.p50 > 0 && p.energy_wh.p50 > 0
+    ? Math.max(t.energy_wh.p50, p.energy_wh.p50) / Math.min(t.energy_wh.p50, p.energy_wh.p50) : null;
+  card.append(el("div", { class: "chart" }, root), el("p", { class: "foot-note" },
+    agree ? `Over the same sessions, response time and list price agree within ${agree.toFixed(1)}×. ` : "",
+    "The per-prompt figures describe a chat prompt of a few hundred tokens, not an agent response that re-reads its whole context. ",
+    el("a", { href: DOCS, target: "_blank", rel: "noopener", text: "How each method works" })));
+  return card;
 }
+
+// One bar per day at the median, with a whisker from the 5th to the 95th
+// percentile. A timed session is spread over the days its responses ran.
+function byDay(d) {
+  const card = el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", { text: "CO2e by day" }),
+    el("div", { class: "legend" }, el("span", {}, el("i", { class: "k-mid" }), "median"), el("span", {}, el("i", { class: "k-whisk" }), "90% interval"))));
+  const pts = d.by_day.filter((r) => r.co2e_g.p95 > 0);
+  if (!pts.length) { card.append(el("div", { class: "empty", text: "Nothing estimated in this range." })); return card; }
+  const days = Number(state.range);
+  const first = days ? Date.parse(new Date(Date.now() - (days - 1) * DAY).toISOString().slice(0, 10) + "T00:00:00Z") : Date.parse(pts[0].name + "T00:00:00Z");
+  const last = Date.parse(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
+  const by = new Map(pts.map((r) => [r.name, r]));
+  const all = []; for (let t = first; t <= last; t += DAY) all.push(new Date(t).toISOString().slice(0, 10));
+  const maxV = Math.max(...pts.map((r) => r.co2e_g.p95));
+  const [k, unit] = maxV >= 1e6 ? [1e6, "t"] : maxV >= 1e3 ? [1e3, "kg"] : [1, "g"];
+  const stepV = niceStep(maxV / k), ticks = Math.max(1, Math.ceil(maxV / k / stepV)), max = stepV * ticks;
+  const W = Math.max(320, document.getElementById("main").clientWidth - 80 || 800), H = 240, Lp = 56, R = 8, T = 10, B = 28;
+  const band = (W - Lp - R) / all.length, bw = Math.max(2, Math.min(18, band - 4));
+  const y = (v) => T + (H - T - B) * (1 - v / k / max);
+  const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Estimated CO2e by day, median with a 90% interval" });
+  const grid = svg("g", { class: "grid" }), axis = svg("g", { class: "axis" });
+  for (let i = 0; i <= ticks; i++) {
+    const v = stepV * i * k;
+    if (i > 0) grid.append(svg("line", { x1: Lp, x2: W - R, y1: y(v), y2: y(v) }));
+    const tx = svg("text", { x: Lp - 8, y: y(v) + 4, "text-anchor": "end" }); tx.textContent = `${+(stepV * i).toFixed(2)} ${unit}`; axis.append(tx);
+  }
+  const step = Math.ceil(all.length / Math.max(1, Math.floor((W - Lp - R) / 72)));
+  all.forEach((dd, i) => { if (i % step) return; const tx = svg("text", { x: Lp + band * i + band / 2, y: H - 8, "text-anchor": "middle" }); tx.textContent = dd.slice(5); axis.append(tx); });
+  root.append(grid, axis);
+  all.forEach((dd, i) => {
+    const r = by.get(dd); if (!r) return;
+    const cx = Lp + band * i + band / 2, x0 = cx - bw / 2;
+    const g = svg("g", { class: "fp-day" });
+    const top = y(r.co2e_g.p50), rad = Math.min(3, bw / 2);
+    g.append(svg("path", { class: "fp-bar", d: `M${x0},${y(0)} V${top + rad} Q${x0},${top} ${x0 + rad},${top} H${x0 + bw - rad} Q${x0 + bw},${top} ${x0 + bw},${top + rad} V${y(0)} Z` }));
+    const cap = Math.min(5, bw / 2);
+    g.append(svg("path", { class: "fp-whisk", d: `M${cx},${y(r.co2e_g.p5)} V${y(r.co2e_g.p95)} M${cx - cap},${y(r.co2e_g.p95)} H${cx + cap} M${cx - cap},${y(r.co2e_g.p5)} H${cx + cap}` }));
+    g.append(svg("rect", { x: Lp + band * i, y: T, width: band, height: H - T - B, fill: "transparent" }));
+    hover(g, one(r.co2e_g.p50, G), [[null, dd], [null, `90%: ${span(r.co2e_g, G)}`], [null, `${one(r.energy_wh.p50, WH)}, ${dur(Math.round(r.inference_hours * 3600000))} of model time`]]);
+    root.append(g);
+  });
+  root.append(svg("line", { class: "base", x1: Lp, x2: W - R, y1: y(0), y2: y(0) }));
+  card.append(el("div", { class: "chart" }, root), el("p", { class: "foot-note", text: "Every day shares the same assumptions, so their intervals rise and fall together: a day twice as high is twice as much work, whatever the true figure." }));
+  return card;
+}
+
+// Shares of the median by model, project or harness. When one method covers
+// every session, the shares hold whatever its coefficient turns out to be.
+function shares(d) {
+  const card = document.getElementById("fp-shares");
+  if (!card) return;
+  const list = { model: d.by_model, project: d.by_project, harness: d.by_harness }[state.share] || [];
+  const total = d.total.co2e_g.p50 || 1;
+  const seg = el("div", { class: "seg", role: "radiogroup", "aria-label": "Share by" }, ...["model", "project", "harness"].map((k) =>
+    el("button", { type: "button", role: "radio", "data-share": k, "aria-checked": String(state.share === k), text: k[0].toUpperCase() + k.slice(1) })));
+  const rows = list.filter((r) => r.co2e_g.p50 > 0).slice(0, 10).map((r) => {
+    const fill = el("div", { class: "fill" }); fill.style.width = Math.max(0.5, (r.co2e_g.p50 / total) * 100) + "%";
+    const row = el("div", { class: "row" }, el("div", { class: "name", text: r.name, title: r.name }),
+      el("div", { class: "track" }, el("div", { class: "lane" }, fill), el("span", { class: "val", text: `${pct(r.co2e_g.p50, total)}%` })));
+    hover(row, one(r.co2e_g.p50, G), [[null, r.name], [null, `90%: ${span(r.co2e_g, G)}`], [null, `${r.sessions} sessions, ${usd(r.cost_usd)} at list price`]]);
+    return row;
+  });
+  card.replaceChildren(el("div", { class: "card-head" }, el("h2", { text: "Where it comes from" }), seg),
+    rows.length ? el("div", { class: "bars" }, ...rows) : el("div", { class: "empty", text: "Nothing estimated in this range." }),
+    el("p", { class: "foot-note", text: "Share of the median CO2e, top 10." }));
+}
+
+function heaviest(d) {
+  const cols = [
+    { key: "project", label: "Project", cls: "mono trunc", render: (r) => r.project || "unknown" },
+    { key: "model", label: "Model", cls: "mono trunc", render: (r) => r.model || "-" },
+    { key: "co2e", label: "CO2e", num: true, cls: "est", render: (r) => one(r.footprint.co2e_g.p50, G) + (r.method === "time" ? "" : ` (${METHOD[r.method]})`) },
+    { key: "time", label: "Model time", num: true, render: (r) => (r.footprint.inference_hours > 0 ? dur(Math.round(r.footprint.inference_hours * 3600000)) : "-") },
+    { key: "day", label: "Last active", render: (r) => new Date(r.last_activity).toISOString().slice(5, 10) },
+  ];
+  const open = (r) => { history.pushState(null, "", `#s/${encodeURIComponent(r.harness)}/${encodeURIComponent(r.session_id)}`); route(false); };
+  return el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", { text: "Heaviest sessions" }), el("span", { class: "note", text: "median CO2e, top 10" })),
+    d.top_sessions.length ? table(cols, d.top_sessions, open) : el("div", { class: "empty", text: "No sessions in this range." }),
+    el("p", { class: "foot-note", text: "Estimated by response time unless marked. Open a session for its run graph and context timeline." }));
+}
+
+// Comparisons at the median, with the interval, drawn only when the interval
+// is within 5×: wider than that, any comparison claims more than is known.
+function comparisons(d) {
+  const q = d.total.co2e_g;
+  const card = el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", { text: "Put another way" }), el("span", { class: "note", text: "at the median" })));
+  if (!(q.p5 > 0) || q.p95 / q.p5 > 5) {
+    card.append(el("p", { class: "foot-note", text: "The interval is wider than 5×, so no comparison is drawn." }));
+    return card;
+  }
+  const kg = (v) => v / 1000;
+  // Two significant figures below 10, so a small figure never reads as 0.
+  const fmt = (v) => (v >= 100 ? Math.round(v).toLocaleString("en-US") : v >= 10 ? v.toFixed(0) : String(Number(v.toPrecision(2))));
+  // A seedling takes up 60 kg over 10 years; below one seedling, say how many
+  // days of one seedling's growth it takes.
+  const seedlings = kg(q.p50) / 60 >= 1;
+  const items = [
+    { value: (g) => kg(g) / 0.2442, unit: "km", what: "driven in an average petrol car", src: "EPA: 393 g CO2 per mile" },
+    seedlings
+      ? { value: (g) => kg(g) / 60, unit: "seedlings", what: "of urban trees grown for 10 years to take it back", src: "EPA: 60 kg CO2 per seedling over 10 years" }
+      : { value: (g) => kg(g) / (60 / 3652.5), unit: "days", what: "of one urban tree seedling's growth to take it back", src: "EPA: 60 kg CO2 per seedling over 10 years" },
+    { value: (g) => (kg(g) / 1000) * 3 / 0.06237, unit: "A4 sheets", what: "of September Arctic sea ice lost", src: "Notz and Stroeve 2016: 3 m² per tonne" },
+  ];
+  card.append(el("div", { class: "fp-compare" }, ...items.map((it) =>
+    el("div", { class: "fp-cmp" }, el("div", { class: "fp-cmp-v" }, fmt(it.value(q.p50)), el("span", { text: " " + it.unit })),
+      el("div", { class: "fp-cmp-w", text: it.what }),
+      el("div", { class: "fp-cmp-r", text: `${fmt(it.value(q.p5))}–${fmt(it.value(q.p95))} ${it.unit} · ${it.src}` })))));
+  return card;
+}
+
+// What is counted, what is assumed and what is left out, in that order.
+function truth(d) {
+  const t = d.total, a = d.assumptions, p = a.request_power_kw;
+  const col = (title, cls, items) => el("div", { class: "fp-truth-col " + cls }, el("h3", { text: title }), el("ul", {}, ...items.map((i) => el("li", { text: i }))));
+  const tokens = methodTokens(t);
+  return el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", { text: "Exact, estimated and left out" })),
+    el("div", { class: "fp-truth" },
+      col("Counted exactly", "exact", [
+        `${compact(t.responses_timed)} timed responses, ${dur(Math.round(t.inference_hours * 3600000))} of model time`,
+        `${compact(tokens)} tokens in ${plural(t.sessions, "session")}`,
+        "Each response from submission to its last block, capped at 10 minutes",
+      ]),
+      col("Estimated", "est", [
+        `${p.p5.toFixed(2)}–${p.p95.toFixed(2)} kW per request before PUE: ${a.node} (Jegham et al. 2025)`,
+        "Host assumed from the model's maker: Claude on AWS, GPT on Azure, DeepSeek on its own; PUE, grid and water from the same paper",
+        `${a.wh_per_usd} Wh per list-price dollar for sessions with no timings`,
+        ...(d.table.usable ? [`Models in ${d.table.path} use your table instead`] : []),
+      ]),
+      col("Left out", "out", ["Training the models", "Manufacturing the hardware", "Idle capacity held in reserve", "This machine and the network"])),
+    el("p", { class: "foot-note" }, "Every figure is an estimate; the method and its sources are on the ",
+      el("a", { href: DOCS, target: "_blank", rel: "noopener", text: "energy page" }), ". ",
+      el("code", { text: "agent-top report --energy --json" }), " gives the same numbers."));
+}
+
 const cellValue = (c, r) => (c.value ? c.value(r) : r[c.key]);
 
 let reportRows = [], reportTotalCost = 0;
@@ -1028,7 +1180,7 @@ function report(rows) {
   }
   const total = { name: "total" };
   for (const c of cols) if (c.num && !c.value) total[c.key] = rows.reduce((n, r) => n + (Number(r[c.key]) || 0), 0);
-  if (energyOn()) total.estimate = sumEstimates(rows);
+  total.footprint = sumFootprints(rows);
   const show = (c, r) => {
     const v = cellValue(c, r);
     return c.fmt ? c.fmt(v, r) : c.num ? Number(v || 0).toLocaleString("en-US") : v == null ? "" : String(v);
@@ -1081,14 +1233,8 @@ const LOADERS = {
     bars("chart-project", ov.by_project);
     bars("chart-model", ov.by_model);
   },
-  report: async (p) => {
-    const [rows, days] = await Promise.all([
-      api("report", { ...p, by: state.by }),
-      energyOn() && state.by !== "day" ? api("report", { ...p, by: "day" }) : null,
-    ]);
-    report(rows);
-    energyPanel(rows, days || rows);
-  },
+  report: async (p) => report(await api("report", { ...p, by: state.by })),
+  footprint: async (p) => footprint(await api("footprint", p)),
   sessions: async (p) => sessions(await api("sessions", p)),
   tools: async (p) => {
     const [tl, mc] = await Promise.all([api("tools", p), api("mcp", p)]);
@@ -1214,6 +1360,11 @@ document.addEventListener("DOMContentLoaded", async () => {
     load();
   });
   document.getElementById("report-csv").addEventListener("click", reportCsv);
+  document.getElementById("footprint").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-share]"); if (!b) return;
+    state.share = b.dataset.share;
+    if (state.fp) shares(state.fp);
+  });
   document.getElementById("sessions-filter").addEventListener("input", () => sessions());
   window.addEventListener("popstate", () => route(false));
   document.getElementById("theme").addEventListener("click", () => {
