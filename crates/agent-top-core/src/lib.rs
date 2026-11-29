@@ -7,6 +7,7 @@
 pub mod advice;
 pub mod collector;
 pub mod energy;
+pub mod footprint;
 pub mod harness;
 pub mod jsonl;
 pub mod model;

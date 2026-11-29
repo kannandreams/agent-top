@@ -359,25 +359,49 @@ tbody tr.click:hover { background: var(--wash); }
 .hint { display: flex; align-items: center; gap: 8px; margin: -4px 0 12px; padding: 8px 12px; border-radius: 0; border: 1px solid var(--line); background: var(--raise); color: var(--ink-2); font-size: 13px; }
 .hint svg { width: 16px; height: 16px; flex: none; stroke: var(--accent); stroke-width: 1.7; fill: none; }
 
-/* Energy and CO2e (RFC-111): from the user's table, always a range. */
-.energy { display: grid; gap: 20px; }
-.energy:empty { display: none; }
-.energy-kpis { grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr)); }
-.kpi.hero-soft { background: var(--hero); border-color: var(--hero); color: #fff; }
-.kpi.hero-soft .label, .kpi.hero-soft .sub { color: var(--hero-muted); }
-.kpi.hero-soft .value { color: var(--ramp-3); font-size: 34px; }
-@media (max-width: 1100px) { .energy-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.co2-low { fill: var(--accent); }
-.co2-high { fill: var(--accent); fill-opacity: 0.28; }
-.legend .k-low { background: var(--accent); }
-.legend .k-high { background: var(--accent); opacity: 0.28; }
+/* Footprint (RFC-112): every figure a median with its 90% interval. */
 td.est { white-space: nowrap; color: var(--ink); }
-.callout { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: start; }
-.callout h2 { margin-bottom: 6px; }
-.callout p { margin: 0 0 8px; color: var(--ink-2); max-width: 75ch; }
-.callout a { color: var(--accent); font-weight: 500; }
-.callout-mark { width: 40px; height: 40px; border-radius: 0; display: grid; place-items: center; background: var(--wash); }
-.callout-mark svg { width: 22px; height: 22px; stroke: var(--accent); stroke-width: 1.7; fill: none; }
+.fp { display: grid; gap: 20px; }
+.fp-pair { align-items: start; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+@media (max-width: 1100px) { .fp-pair { grid-template-columns: minmax(0, 1fr); } }
+.kpi.hero .exp { background: #9db2ee; color: #12141a; }
+.fp-change { display: flex; align-items: center; gap: 6px; margin-top: 14px; font: 500 14px var(--sans); color: var(--hero-muted); }
+.fp-change .arrow { font-size: 10px; }
+.fp-change.up { color: #ff8f86; }
+.fp-change.down { color: #5fd8a3; }
+.fp-method .fp-mname { fill: var(--ink); font: 500 13px var(--sans); }
+.fp-method .fp-mnote { fill: var(--faint); font: 11px var(--mono); }
+.fp-method .fp-mval { fill: var(--ink); font: 500 12.5px var(--sans); font-variant-numeric: tabular-nums; }
+.fp-method .fp-span { fill: var(--accent); fill-opacity: 0.28; }
+.fp-method.main .fp-span { fill-opacity: 0.42; }
+.fp-method .fp-mid { fill: var(--accent); }
+.fp-method.ref .fp-span { fill: var(--other); fill-opacity: 0.35; }
+.fp-method.ref .fp-mname, .fp-method.ref .fp-mval { fill: var(--muted); }
+.fp-method:hover .fp-span, .fp-method:focus .fp-span { fill-opacity: 0.6; outline: none; }
+.fp-bar { fill: var(--accent); fill-opacity: 0.8; }
+.fp-whisk { stroke: var(--ink-2); stroke-width: 1.4; fill: none; }
+.fp-day:hover .fp-bar, .fp-day:focus .fp-bar { fill-opacity: 1; }
+.fp-day:focus { outline: none; }
+.legend .k-mid { background: var(--accent); opacity: 0.8; }
+.legend .k-whisk { width: 0; height: 12px; border-left: 1.5px solid var(--ink-2); background: none; }
+.fp-compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 0; border-top: 1px solid var(--line); }
+.fp-cmp { padding: 16px 18px 4px 0; display: grid; gap: 4px; align-content: start; }
+.fp-cmp + .fp-cmp { padding-left: 18px; border-left: 1px solid var(--line); }
+.fp-cmp-v { font: 500 32px/1.1 var(--sans); letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.fp-cmp-v span { font-size: 14px; letter-spacing: 0; color: var(--muted); font-weight: 400; }
+.fp-cmp-w { color: var(--ink-2); font-size: 13px; }
+.fp-cmp-r { color: var(--faint); font: 11.5px var(--mono); }
+.fp-truth { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 0; border-top: 1px solid var(--line); }
+.fp-truth-col { padding: 14px 18px 0 0; }
+.fp-truth-col + .fp-truth-col { padding-left: 18px; border-left: 1px solid var(--line); }
+.fp-truth h3 { font: 12px var(--mono); color: var(--faint); margin: 0 0 6px; display: flex; align-items: center; gap: 8px; }
+.fp-truth h3::before { content: ""; width: 7px; height: 7px; transform: rotate(45deg); background: var(--ok); }
+.fp-truth .est h3::before { background: var(--h2); }
+.fp-truth .out h3::before { background: var(--faint); }
+.fp-truth ul { margin: 0; padding: 0; list-style: none; }
+.fp-truth li { padding: 7px 0; border-top: 1px solid var(--rail); font-size: 13px; color: var(--ink-2); }
+.fp-truth li:first-child { border-top: 0; }
+@media (max-width: 720px) { .fp-cmp + .fp-cmp, .fp-truth-col + .fp-truth-col { padding-left: 0; border-left: 0; border-top: 1px solid var(--line); } }
 .foot-note a { color: var(--accent); }
 /* Energy and CO2e is experimental (RFC-111); its headings say so. */
 .exp { display: inline-block; margin-left: 8px; padding: 1px 6px; font: 500 11px var(--mono); vertical-align: 2px; color: var(--page); background: var(--ink); }

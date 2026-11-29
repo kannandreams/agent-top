@@ -6,7 +6,8 @@
 //! from anywhere else. Every API request opens the store with the read-only
 //! `Reader`, so the view shows the latest sync and cannot change the file.
 
-use agent_top_core::energy::{Estimate, Range};
+use agent_top_core::energy::Range;
+use agent_top_core::footprint::{self, Activity, Footprint};
 use agent_top_core::model::TokenUsage;
 use agent_top_store::{QueryResult, Reader, Value};
 use anyhow::{Result, anyhow};
@@ -261,48 +262,28 @@ fn api(route: &str, p: &Params, db: &Path) -> Result<Option<Json>> {
                 ),
                 &f,
             )?);
-            // With the user's energy table (RFC-111), each group's estimate,
-            // model by model: a group by harness or day mixes models.
-            let table = agent_top_core::energy::table();
-            if table.is_usable() {
-                let per_model = r.query_with(
-                    &format!(
-                        "SELECT {key} AS name, model, sum(input), sum(cache_write_5m), sum(cache_write_1h),
-                                sum(cache_write_unsplit), sum(cache_read), sum(output)
-                         FROM counted_sessions WHERE {FILTER} GROUP BY 1, 2"
-                    ),
-                    &f,
-                )?;
-                let mut est: HashMap<String, Estimate> = HashMap::new();
-                for row in &per_model.rows {
-                    let text = |i: usize| match row.get(i) {
-                        Some(Value::Text(t)) => Some(t.clone()),
-                        _ => None,
-                    };
-                    let n = |i: usize| match row.get(i) {
-                        Some(Value::Integer(v)) => (*v).max(0) as u64,
-                        _ => 0,
-                    };
-                    let usage = TokenUsage {
-                        input: n(2),
-                        cache_write_5m: n(3),
-                        cache_write_1h: n(4),
-                        cache_write_unsplit: n(5),
-                        cache_read: n(6),
-                        output: n(7),
-                    };
-                    let name = text(0).unwrap_or_default();
-                    est.entry(name).or_default().add(&table.estimate(text(1).as_deref(), &usage));
-                }
-                if let Json::Array(list) = &mut groups {
-                    for g in list {
-                        let name = g["name"].as_str().unwrap_or_default().to_string();
-                        g["estimate"] = est.get(&name).copied().unwrap_or_default().to_json();
-                    }
+            // Each group's footprint (RFC-112), session by session: a group
+            // by harness or day mixes models and methods. A day is the
+            // session's last activity, as in the rows above.
+            let mut fp: HashMap<String, Footprint> = HashMap::new();
+            for row in footprint_rows(&r, p.get("since").parse().unwrap_or(0), p.get("harness"))? {
+                let name = match p.get("by") {
+                    "model" => row.model.clone().unwrap_or_else(|| "unknown".into()),
+                    "project" => row.project.clone().unwrap_or_else(|| "unknown".into()),
+                    "day" => day_of(row.last_activity),
+                    _ => row.harness.clone(),
+                };
+                fp.entry(name).or_default().add(&row.f);
+            }
+            if let Json::Array(list) = &mut groups {
+                for g in list {
+                    let name = g["name"].as_str().unwrap_or_default().to_string();
+                    g["footprint"] = fp.get(&name).copied().unwrap_or_default().to_json();
                 }
             }
             groups
         }
+        "footprint" => footprint_api(&r, p)?,
         "tools" => rows(r.query_with(
             &format!(
                 "WITH ranked AS (
@@ -430,6 +411,211 @@ fn api(route: &str, p: &Params, db: &Path) -> Result<Option<Json>> {
         _ => return Ok(None),
     };
     Ok(Some(v))
+}
+
+/// One session's row for the footprint, with its own footprint.
+struct FootprintRow {
+    harness: String,
+    session_id: String,
+    model: Option<String>,
+    project: Option<String>,
+    last_activity: i64,
+    tokens: u64,
+    cost_usd: f64,
+    f: Footprint,
+}
+
+/// The Footprint tab (RFC-112): the window's footprint and the one of the
+/// same length before it, by day, model, project and harness, and the
+/// heaviest sessions. Each session is estimated with its own model and
+/// timings, then summed.
+/// Every counted session from `from` on, for one harness or all, with its own
+/// footprint.
+fn footprint_rows(r: &Reader, from: i64, harness: &str) -> Result<Vec<FootprintRow>> {
+    let q = r.query_with(
+        &format!(
+            "SELECT s.harness, s.session_id, s.model, s.project, s.last_activity,
+                    s.input, s.cache_write_5m, s.cache_write_1h, s.cache_write_unsplit, s.cache_read, s.output,
+                    s.cost_usd, s.unpriced_tokens, coalesce(t.responses_timed, 0), coalesce(t.inference_ms, 0)
+             FROM counted_sessions s
+             LEFT JOIN ({}) t ON t.harness = s.harness AND t.session_id = s.session_id
+             WHERE s.last_activity >= ?1 AND (?2 = '' OR s.harness = ?2)",
+            agent_top_store::TIMING_SQL
+        ),
+        &[Value::Integer(from), Value::Text(harness.to_string())],
+    )?;
+    let table = agent_top_core::energy::table();
+    let mut out = Vec::with_capacity(q.rows.len());
+    for row in &q.rows {
+        let text = |i: usize| match row.get(i) {
+            Some(Value::Text(t)) => Some(t.clone()),
+            _ => None,
+        };
+        let n = |i: usize| match row.get(i) {
+            Some(Value::Integer(v)) => (*v).max(0) as u64,
+            Some(Value::Real(v)) => v.max(0.0) as u64,
+            _ => 0,
+        };
+        let real = |i: usize| match row.get(i) {
+            Some(Value::Real(v)) => *v,
+            Some(Value::Integer(v)) => *v as f64,
+            _ => 0.0,
+        };
+        let usage = TokenUsage {
+            input: n(5),
+            cache_write_5m: n(6),
+            cache_write_1h: n(7),
+            cache_write_unsplit: n(8),
+            cache_read: n(9),
+            output: n(10),
+        };
+        let model = text(2);
+        let f = Footprint::session(
+            &Activity {
+                model: model.as_deref(),
+                usage,
+                cost_usd: real(11),
+                unpriced_tokens: n(12),
+                responses_timed: n(13),
+                inference_ms: n(14),
+            },
+            table,
+        );
+        out.push(FootprintRow {
+            harness: text(0).unwrap_or_default(),
+            session_id: text(1).unwrap_or_default(),
+            model,
+            project: text(3),
+            last_activity: n(4) as i64,
+            tokens: usage.total(),
+            cost_usd: real(11),
+            f,
+        });
+    }
+    Ok(out)
+}
+
+/// `YYYY-MM-DD` of a time in milliseconds, UTC.
+fn day_of(ms: i64) -> String {
+    let (y, m, d) = crate::report::civil_from_days(ms.div_euclid(86_400_000));
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// The Footprint tab (RFC-112): the window's footprint and the one of the
+/// same length before it, by day, model, project and harness, and the
+/// heaviest sessions. Each session is estimated with its own model and
+/// timings, then summed.
+fn footprint_api(r: &Reader, p: &Params) -> Result<Json> {
+    let since: i64 = p.get("since").parse().unwrap_or(0);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    let prev_since = (since > 0 && now > since).then(|| (since - (now - since)).max(0));
+    let table = agent_top_core::energy::table();
+    let (mut now_rows, mut before) = (Vec::new(), Footprint::default());
+    let mut before_sessions = 0u64;
+    for row in footprint_rows(r, prev_since.unwrap_or(since), p.get("harness"))? {
+        if row.last_activity >= since {
+            now_rows.push(row);
+        } else {
+            before.add(&row.f);
+            before_sessions += 1;
+        }
+    }
+
+    // A timed session's footprint is spread over the days its responses ran,
+    // in proportion to their duration; an untimed one lands on its last day.
+    let days = r.query_with(
+        "SELECT harness, session_id, date(started_at / 1000, 'unixepoch') AS day, sum(min(duration_ms, 600000))
+         FROM (SELECT harness, session_id, started_at, duration_ms FROM spans WHERE kind = 'inference' AND duration_ms IS NOT NULL
+               UNION ALL
+               SELECT harness, session_id, started_at, duration_ms FROM telemetry_spans WHERE usage_role = 'inference' AND open = 0)
+         WHERE (?2 = '' OR harness = ?2) AND started_at >= ?1 - 86400000 * 400
+         GROUP BY 1, 2, 3",
+        &[Value::Integer(since), Value::Text(p.get("harness").to_string())],
+    )?;
+    let mut by_session_day: HashMap<(String, String), Vec<(String, u64)>> = HashMap::new();
+    for row in &days.rows {
+        if let (Some(Value::Text(h)), Some(Value::Text(id)), Some(Value::Text(day)), Some(Value::Integer(ms))) =
+            (row.first(), row.get(1), row.get(2), row.get(3))
+        {
+            by_session_day.entry((h.clone(), id.clone())).or_default().push((day.clone(), (*ms).max(0) as u64));
+        }
+    }
+
+    let mut total = Footprint::default();
+    let mut groups: [HashMap<String, (Footprint, f64)>; 4] = Default::default();
+    for s in &now_rows {
+        total.add(&s.f);
+        let keys =
+            [s.model.clone().unwrap_or_else(|| "unknown".into()), s.project.clone().unwrap_or_else(|| "unknown".into()), s.harness.clone()];
+        for (g, k) in groups[1..].iter_mut().zip(keys) {
+            let e = g.entry(k).or_default();
+            e.0.add(&s.f);
+            e.1 += s.cost_usd;
+        }
+        let spread = by_session_day.get(&(s.harness.clone(), s.session_id.clone())).filter(|_| s.f.method() == footprint::Method::Time);
+        let parts: Vec<(String, f64)> = match spread {
+            Some(days) => {
+                let all = days.iter().map(|(_, ms)| *ms).sum::<u64>().max(1) as f64;
+                days.iter().map(|(d, ms)| (d.clone(), *ms as f64 / all)).collect()
+            }
+            None => vec![(day_of(s.last_activity), 1.0)],
+        };
+        let since_day = day_of(since);
+        for (day, share) in parts {
+            // A session that started before the window keeps only its days in it.
+            if since > 0 && day < since_day {
+                continue;
+            }
+            let e = groups[0].entry(day).or_default();
+            e.0.add(&s.f.share(share));
+            e.1 += s.cost_usd * share;
+        }
+    }
+    let list = |g: &HashMap<String, (Footprint, f64)>, by_name: bool| -> Json {
+        let mut v: Vec<(&String, &(Footprint, f64))> = g.iter().collect();
+        if by_name {
+            v.sort_by(|a, b| a.0.cmp(b.0));
+        } else {
+            v.sort_by(|a, b| b.1.0.co2e_g.p50.partial_cmp(&a.1.0.co2e_g.p50).unwrap_or(std::cmp::Ordering::Equal));
+        }
+        Json::Array(
+            v.into_iter()
+                .map(|(k, (f, cost))| {
+                    let mut j = f.to_json();
+                    j["name"] = json!(k);
+                    j["cost_usd"] = json!(cost);
+                    j
+                })
+                .collect(),
+        )
+    };
+    now_rows.sort_by(|a, b| b.f.co2e_g.p50.partial_cmp(&a.f.co2e_g.p50).unwrap_or(std::cmp::Ordering::Equal));
+    let top: Vec<Json> = now_rows
+        .iter()
+        .take(10)
+        .map(|s| {
+            json!({
+                "harness": s.harness, "session_id": s.session_id, "model": s.model, "project": s.project,
+                "last_activity": s.last_activity, "tokens": s.tokens, "cost_usd": s.cost_usd,
+                "method": s.f.method().key(), "host": footprint::host_of(s.model.as_deref()).name,
+                "footprint": s.f.to_json(),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "since": since,
+        "previous_since": prev_since,
+        "sessions": now_rows.len(),
+        "total": total.to_json(),
+        "previous": prev_since.map(|_| json!({ "sessions": before_sessions, "footprint": before.to_json() })),
+        "by_day": list(&groups[0], true),
+        "by_model": list(&groups[1], false),
+        "by_project": list(&groups[2], false),
+        "by_harness": list(&groups[3], false),
+        "top_sessions": top,
+        "assumptions": footprint::assumptions(),
+        "table": energy_meta(table),
+    }))
 }
 
 /// What the page needs to know about the energy table: whether there is one

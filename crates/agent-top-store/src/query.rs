@@ -48,7 +48,21 @@ pub struct StoredSession {
     pub source_size: Option<i64>,
     pub source_mtime_ms: Option<i64>,
     pub synced_by_version: Option<String>,
+    /// Responses with a measured duration, and their summed duration in
+    /// milliseconds, each capped at `footprint::MAX_RESPONSE_MS` (RFC-112).
+    pub responses_timed: u64,
+    pub inference_ms: u64,
 }
+
+/// Each session's timed responses, as `(harness, session_id, responses_timed,
+/// inference_ms)`: the inference spans of a transcript, and the inference spans
+/// received by `serve --listen`. Each duration is capped at
+/// `footprint::MAX_RESPONSE_MS`. For a `LEFT JOIN ... USING (harness, session_id)`.
+pub const TIMING_SQL: &str = "SELECT harness, session_id, count(*) AS responses_timed, sum(min(duration_ms, 600000)) AS inference_ms
+     FROM (SELECT harness, session_id, duration_ms FROM spans WHERE kind = 'inference' AND duration_ms IS NOT NULL
+           UNION ALL
+           SELECT harness, session_id, duration_ms FROM telemetry_spans WHERE usage_role = 'inference' AND open = 0)
+     GROUP BY harness, session_id";
 
 /// A table or view, for `agent-top sql --schema`.
 #[derive(Debug, Clone, PartialEq)]
@@ -161,13 +175,16 @@ impl Reader {
 
     /// Every stored session, with the stamp of its transcript when synced.
     pub fn sessions(&self) -> Result<Vec<StoredSession>> {
-        let mut stmt = self.conn.prepare(
+        let sql = format!(
             "SELECT s.harness, s.session_id, s.source_path, s.model, s.project, s.last_activity,
                     s.input, s.cache_write_5m, s.cache_write_1h, s.cache_write_unsplit, s.cache_read, s.output,
                     s.cost_usd, s.unpriced_tokens, s.turns, s.tool_calls, s.tool_calls_lower_bound,
-                    src.size, src.mtime_ms, src.synced_by_version, s.attribution
-             FROM sessions s LEFT JOIN sources src ON src.path = s.source_path",
-        )?;
+                    src.size, src.mtime_ms, src.synced_by_version, s.attribution,
+                    coalesce(t.responses_timed, 0), coalesce(t.inference_ms, 0)
+             FROM sessions s LEFT JOIN sources src ON src.path = s.source_path
+             LEFT JOIN ({TIMING_SQL}) t ON t.harness = s.harness AND t.session_id = s.session_id"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
         let n = |r: &rusqlite::Row, i: usize| r.get::<_, i64>(i).map(|v| v.max(0) as u64);
         let rows = stmt.query_map([], |r| {
             Ok(StoredSession {
@@ -194,6 +211,8 @@ impl Reader {
                 source_mtime_ms: r.get(18)?,
                 synced_by_version: r.get(19)?,
                 attribution: r.get(20)?,
+                responses_timed: n(r, 21)?,
+                inference_ms: n(r, 22)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

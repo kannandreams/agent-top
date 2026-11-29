@@ -161,8 +161,10 @@ h2 { font-weight: 500; font-size: 40px; letter-spacing: -.02em; line-height: 1.0
 .trend { display: inline-flex; gap: 6px; align-items: center; font: 13px var(--mono); color: var(--tone-dark); margin: 6px 0 2px; }
 .rangebar { position: relative; height: 10px; margin: 20px 0 8px; background: rgba(255,255,255,.08); }
 .rangebar i { position: absolute; top: 0; bottom: 0; }
-.rangebar .lo { left: 0; width: 22%; background: #9db2ee; }
-.rangebar .hi { left: 22%; width: 78%; background: repeating-linear-gradient(135deg, rgba(157,178,238,.6) 0 4px, rgba(157,178,238,.18) 4px 8px); }
+/* The 90% interval as a hatched band and the median as a tick, on a scale
+   from zero: 0.53x and 2.0x the median, as in the product. */
+.rangebar .lo { left: 24%; width: 67%; background: repeating-linear-gradient(135deg, rgba(157,178,238,.6) 0 4px, rgba(157,178,238,.18) 4px 8px); }
+.rangebar .hi { left: 45%; width: 3px; top: -4px; bottom: -4px; background: #9db2ee; }
 .eco-grid .sub { font-size: 13px; color: #b6bccb; }
 .equiv { display: grid; grid-template-columns: 52px 1fr; gap: 6px 16px; align-items: start; padding: 14px 0; border-top: 1px solid var(--rail); }
 .equiv:first-of-type { border-top: 0; padding-top: 6px; }

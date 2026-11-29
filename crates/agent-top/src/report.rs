@@ -15,8 +15,10 @@
 
 use agent_top_core::Harness;
 use agent_top_core::energy::{self, Estimate, Range};
+use agent_top_core::footprint::{self, Activity, Footprint, Quantiles};
 use agent_top_core::harness::SessionSummary;
 use agent_top_core::harness::{self, SpanRetention};
+use agent_top_core::model::SpanKind;
 use agent_top_core::model::{TokenUsage, project_name};
 use agent_top_store::{StoredSession, WRITER_VERSION};
 use anyhow::{Result, bail};
@@ -104,6 +106,20 @@ struct Bucket {
     /// The group's tokens by model, kept apart so an energy table can be
     /// applied per model when the report is printed. "" is no model.
     by_model: BTreeMap<String, TokenUsage>,
+    /// Each session's activity, kept so the footprint can be computed per
+    /// session, with its own model and timings, when the report is printed.
+    activity: Vec<SessionActivity>,
+}
+
+/// What the footprint reads from one session (RFC-112).
+#[derive(Debug, Clone, Default)]
+struct SessionActivity {
+    model: Option<String>,
+    usage: TokenUsage,
+    cost_usd: f64,
+    unpriced_tokens: u64,
+    responses_timed: u64,
+    inference_ms: u64,
 }
 
 impl Bucket {
@@ -119,6 +135,25 @@ impl Bucket {
             e.add(&table.estimate((!model.is_empty()).then_some(model.as_str()), usage));
         }
         e
+    }
+
+    /// The group's footprint, session by session (RFC-112).
+    fn footprint(&self, table: &energy::Table) -> Footprint {
+        let mut f = Footprint::default();
+        for a in &self.activity {
+            f.add(&Footprint::session(
+                &Activity {
+                    model: a.model.as_deref(),
+                    usage: a.usage,
+                    cost_usd: a.cost_usd,
+                    unpriced_tokens: a.unpriced_tokens,
+                    responses_timed: a.responses_timed,
+                    inference_ms: a.inference_ms,
+                },
+                table,
+            ));
+        }
+        f
     }
 
     /// Share of the prompt served from cache across the group, when there is a
@@ -141,10 +176,23 @@ struct Session {
     turns: u64,
     tool_calls: u64,
     tool_calls_lower_bound: bool,
+    responses_timed: u64,
+    inference_ms: u64,
+}
+
+/// A summary's timed responses and their summed duration, each capped at
+/// `footprint::MAX_RESPONSE_MS`. Complete only when the summary kept every span.
+fn timing(s: &SessionSummary) -> (u64, u64) {
+    s.spans
+        .iter()
+        .filter(|sp| sp.kind == SpanKind::Inference)
+        .filter_map(|sp| sp.duration_ms)
+        .fold((0, 0), |(n, ms), d| (n + 1, ms + d.min(footprint::MAX_RESPONSE_MS)))
 }
 
 impl Session {
     fn parsed(harness: Harness, s: &SessionSummary) -> Session {
+        let (responses_timed, inference_ms) = timing(s);
         Session {
             harness: harness.label().to_string(),
             model: s.model.clone(),
@@ -156,6 +204,8 @@ impl Session {
             turns: s.turns,
             tool_calls: s.tool_calls,
             tool_calls_lower_bound: s.tool_calls_lower_bound,
+            responses_timed,
+            inference_ms,
         }
     }
 
@@ -171,13 +221,20 @@ impl Session {
             turns: s.turns,
             tool_calls: s.tool_calls,
             tool_calls_lower_bound: s.tool_calls_lower_bound,
+            responses_timed: s.responses_timed,
+            inference_ms: s.inference_ms,
         }
     }
 
     /// In the window, and did something: a session with no tokens and no
     /// turns is a file the harness opened and never used.
     fn counts(&self, since: SystemTime) -> bool {
-        self.last_activity.is_some_and(|t| t >= since) && (self.usage.total() > 0 || self.turns > 0)
+        self.counts_between(since, None)
+    }
+
+    /// `counts`, for a window that may also have an end (exclusive).
+    fn counts_between(&self, since: SystemTime, until: Option<SystemTime>) -> bool {
+        self.last_activity.is_some_and(|t| t >= since && until.is_none_or(|u| t < u)) && (self.usage.total() > 0 || self.turns > 0)
     }
 }
 
@@ -216,6 +273,14 @@ impl Bucket {
         u.cache_write_unsplit += s.usage.cache_write_unsplit;
         u.cache_read += s.usage.cache_read;
         u.output += s.usage.output;
+        self.activity.push(SessionActivity {
+            model: s.model.clone(),
+            usage: s.usage,
+            cost_usd: s.cost_usd,
+            unpriced_tokens: s.unpriced_tokens,
+            responses_timed: s.responses_timed,
+            inference_ms: s.inference_ms,
+        });
     }
 }
 
@@ -225,6 +290,9 @@ pub struct Report {
     by: GroupBy,
     groups: BTreeMap<String, Bucket>,
     total: Bucket,
+    /// The window of the same length just before this one, when the report
+    /// was built for a footprint and the window has a start.
+    previous: Option<Bucket>,
     /// Sessions that parsed but fell outside the window, for the header count.
     scanned: u64,
     source: Source,
@@ -234,8 +302,10 @@ pub struct Report {
 /// `since`, and fold them into groups. With a store, sessions whose transcript
 /// is gone come from it, and an unchanged transcript is not parsed again.
 /// `hint` adds the line that points at `agent-top sync` when there is no store.
-pub fn build(since: SystemTime, by: GroupBy, store: Option<(PathBuf, Vec<StoredSession>)>, hint: bool) -> Report {
-    build_with(harness::adapters(), since, by, store, hint)
+/// `footprint` reads every span of a parsed transcript, for its response
+/// timings, and also totals the window of the same length before `since`.
+pub fn build(since: SystemTime, by: GroupBy, store: Option<(PathBuf, Vec<StoredSession>)>, hint: bool, footprint: bool) -> Report {
+    build_with(harness::adapters(), since, by, store, hint, footprint)
 }
 
 fn build_with(
@@ -244,9 +314,18 @@ fn build_with(
     by: GroupBy,
     store: Option<(PathBuf, Vec<StoredSession>)>,
     hint: bool,
+    footprint: bool,
 ) -> Report {
     let mut groups: BTreeMap<String, Bucket> = BTreeMap::new();
     let mut total = Bucket::default();
+    // The window of the same length before this one, for the footprint's
+    // change against the previous period. "all" has none.
+    let prev_since = (footprint && since > UNIX_EPOCH)
+        .then(|| SystemTime::now().duration_since(since).ok().and_then(|span| since.checked_sub(span)))
+        .flatten();
+    let mut previous = prev_since.map(|_| Bucket::default());
+    let earliest = prev_since.unwrap_or(since);
+    let retention = if footprint { SpanRetention::All } else { SpanRetention::Recent };
     let mut scanned = 0;
     let (store_path, rows) = match store {
         Some((path, rows)) => (Some(path), rows),
@@ -259,6 +338,10 @@ fn build_with(
         if s.counts(since) {
             groups.entry(group_key(by, s)).or_default().add(s);
             total.add(s);
+        } else if let (Some(p), Some(b)) = (prev_since, previous.as_mut())
+            && s.counts_between(p, Some(since))
+        {
+            b.add(s);
         }
     };
 
@@ -273,7 +356,7 @@ fn build_with(
             // recorded activity.
             if let Ok(md) = std::fs::metadata(&path)
                 && let Ok(m) = md.modified()
-                && m < since
+                && m < earliest
             {
                 continue;
             }
@@ -289,7 +372,7 @@ fn build_with(
                 continue;
             }
             // Reuse the adapter's discovery/enrichment cache across sessions.
-            let mut tracker = adapter.open(&path, SpanRetention::Recent);
+            let mut tracker = adapter.open(&path, retention);
             if tracker.refresh_all().is_err() {
                 continue;
             }
@@ -315,7 +398,7 @@ fn build_with(
         Some(path) => Source::Store { path, only_in_store, received, reused },
         None => Source::Transcripts { hint },
     };
-    Report { since, by, groups, total, scanned, source }
+    Report { since, by, groups, total, previous, scanned, source }
 }
 
 fn group_key(by: GroupBy, s: &Session) -> String {
@@ -410,8 +493,11 @@ impl Report {
                 "cache_hit_rate": b.cache_hit(),
                 "output_tokens": b.output, "uncached_prompt_tokens": b.uncached_prompt(),
             });
-            if let Some(t) = table.filter(|t| t.is_usable()) {
-                g["estimate"] = b.estimate(t).to_json();
+            if let Some(t) = table {
+                if t.is_usable() {
+                    g["estimate"] = b.estimate(t).to_json();
+                }
+                g["footprint"] = b.footprint(t).to_json();
             }
             g
         };
@@ -433,95 +519,146 @@ impl Report {
         });
         if let Some(t) = table {
             out["energy_table"] = table_json(t);
+            out["footprint_assumptions"] = footprint::assumptions();
+            if let Some(p) = &self.previous {
+                out["previous"] = serde_json::json!({ "sessions": p.sessions, "footprint": p.footprint(t).to_json() });
+            }
         }
         out
     }
 
-    /// The report with its estimate: the exact activity behind it, then CO2e
-    /// and energy as ranges from the user's table. Without a usable table it
-    /// prints the activity alone and says where the table goes.
+    /// The report with its footprint (RFC-112): the exact activity behind it,
+    /// then CO2e as a median and a 90% interval, by the first method that
+    /// applies to each session, and the change against the previous window.
     pub fn to_plain_energy(&self, table: &energy::Table) -> String {
-        let usable = table.is_usable();
         let mut out = String::new();
-        out.push_str(&format!("agent-top report · since {} · by {} · energy (experimental)\n\n", format_date(self.since), self.by.label()));
-        let head = |out: &mut String| {
-            out.push_str(&format!(
-                "{:<22} {:>8} {:>10} {:>10} {:>11}",
-                self.by.label().to_uppercase(),
-                "SESSIONS",
-                "OUTPUT",
-                "UNCACHED",
-                "CACHE READ"
-            ));
-            if usable {
-                out.push_str(&format!(" {:>17} {:>17} {:>17} {:>11}", "CO2E (EST.)", "ENERGY (EST.)", "OF IT CACHE READ", "UNESTIMATED"));
-            }
-            out.push('\n');
-        };
+        out.push_str(&format!(
+            "agent-top report · since {} · by {} · footprint (experimental)\n\n",
+            format_date(self.since),
+            self.by.label()
+        ));
+        out.push_str(&format!(
+            "{:<22} {:>8} {:>8} {:>9} {:>10} {:>12} {:>17} {:>11} {:>7}\n",
+            self.by.label().to_uppercase(),
+            "SESSIONS",
+            "OUTPUT",
+            "UNCACHED",
+            "CACHE READ",
+            "CO2E (EST.)",
+            "90% INTERVAL",
+            "ENERGY",
+            "METHOD"
+        ));
         let line = |out: &mut String, k: &str, b: &Bucket| {
+            let f = b.footprint(table);
+            let some = !f.co2e_g.is_zero();
             out.push_str(&format!(
-                "{:<22} {:>8} {:>10} {:>10} {:>11}",
+                "{:<22} {:>8} {:>8} {:>9} {:>10} {:>12} {:>17} {:>11} {:>7}\n",
                 truncate(k, 22),
                 b.sessions,
                 tokens(b.output),
                 tokens(b.uncached_prompt()),
-                tokens(b.cache_read)
+                tokens(b.cache_read),
+                if some { grams(Range { low: f.co2e_g.p50, high: f.co2e_g.p50 }) } else { "-".into() },
+                if some { grams(Range { low: f.co2e_g.p5, high: f.co2e_g.p95 }) } else { "-".into() },
+                if some { watt_hours(Range { low: f.energy_wh.p50, high: f.energy_wh.p50 }) } else { "-".into() },
+                method_label(&f)
             ));
-            if usable {
-                let e = b.estimate(table);
-                let some = e.estimated_tokens > 0;
-                out.push_str(&format!(
-                    " {:>17} {:>17} {:>17} {:>11}",
-                    if some { grams(e.co2e_g) } else { "-".into() },
-                    if some { watt_hours(e.energy_wh) } else { "-".into() },
-                    if some { watt_hours(e.cache_read_wh) } else { "-".into() },
-                    if e.unestimated_tokens > 0 { tokens(e.unestimated_tokens) } else { "-".into() }
-                ));
-            }
-            out.push('\n');
         };
-        head(&mut out);
         let mut rows: Vec<(&String, &Bucket)> = self.groups.iter().collect();
         rows.sort_by(|a, b| b.1.cost.partial_cmp(&a.1.cost).unwrap_or(std::cmp::Ordering::Equal).then(b.1.tokens.cmp(&a.1.tokens)));
         for (k, b) in rows {
             line(&mut out, k, b);
         }
-        out.push_str(&format!("{:-<width$}\n", "", width = if usable { 138 } else { 65 }));
+        out.push_str(&format!("{:-<112}\n", ""));
         line(&mut out, "total", &self.total);
         out.push('\n');
-        if usable {
-            let e = self.total.estimate(table);
-            if let (Some(g), Some(src)) = (table.gco2e_per_kwh, &table.grid_source) {
-                out.push_str(&format!(
-                    "Estimated from {}: watt-hours per token for each model, and {} g CO2e per kWh ({src}). No provider publishes these figures; each entry names its source.\n",
-                    table.path.as_deref().map(|p| p.display().to_string()).unwrap_or_default(),
-                    range(g, 0)
-                ));
-            }
-            if e.unestimated_tokens > 0 {
-                let missing: Vec<&str> = self
-                    .total
-                    .by_model
-                    .keys()
-                    .filter(|m| table.entry(m).is_none())
-                    .map(|m| if m.is_empty() { "(no model)" } else { m.as_str() })
-                    .collect();
-                out.push_str(&format!(
-                    "{} tokens ran on models with no entry in the table, so they are not in the estimate: {}.\n",
-                    tokens(e.unestimated_tokens),
-                    missing.join(", ")
-                ));
-            }
-        } else {
+
+        let f = self.total.footprint(table);
+        if f.co2e_g.is_zero() {
             out.push_str(
-                "No energy table, so there is no CO2e estimate. No provider publishes energy per token; write the figures you trust to\n",
+                "Nothing in this window could be estimated: no response timings, no priced tokens and no entry in an energy table.\n",
             );
-            out.push_str(&format!(
-                "{} with a source for each. See https://agenttop.dev/energy/ for the published figures.\n",
-                table.path.as_deref().map(|p| p.display().to_string()).unwrap_or_else(|| "~/.config/agent-top/energy.toml".into())
+            return out;
+        }
+        let q = |v: Quantiles, unit: fn(Range) -> String| {
+            format!("{} (90%: {})", unit(Range { low: v.p50, high: v.p50 }), unit(Range { low: v.p5, high: v.p95 }))
+        };
+        out.push_str(&format!("CO2e {}, energy {}, water {}.\n", q(f.co2e_g, grams), q(f.energy_wh, watt_hours), q(f.water_l, litres)));
+        if let Some(p) = &self.previous {
+            let pf = p.footprint(table);
+            if pf.co2e_g.p50 > 0.0 {
+                let change = |now: f64, then: f64| format!("{:+.0}%", (now / then - 1.0) * 100.0);
+                out.push_str(&format!(
+                    "The window before, of the same length: CO2e {}, so {}; sessions {} against {}, responses timed {} against {}.\n",
+                    grams(Range { low: pf.co2e_g.p50, high: pf.co2e_g.p50 }),
+                    change(f.co2e_g.p50, pf.co2e_g.p50),
+                    self.total.sessions,
+                    p.sessions,
+                    f.responses_timed,
+                    pf.responses_timed
+                ));
+            }
+        }
+        let all = (f.tokens_table + f.tokens_time + f.tokens_price + f.tokens_none).max(1) as f64;
+        let pct = |n: u64| format!("{:.0}%", n as f64 / all * 100.0);
+        out.push_str(&format!(
+            "Tokens by method: response time {}, list price {}, your table {}, unestimated {}.\n",
+            pct(f.tokens_time),
+            pct(f.tokens_price),
+            pct(f.tokens_table),
+            pct(f.tokens_none)
+        ));
+        let p = footprint::request_power_kw();
+        out.push_str(&format!(
+            "Response time: {:.1} hours over {} timed responses, at {:.2}-{:.2} kW per request (median {:.2}) before PUE: an 8-GPU H100 node at batch 4, 8 or 16 (Jegham et al., arXiv 2505.09598).\n",
+            f.inference_ms as f64 / 3_600_000.0,
+            f.responses_timed,
+            p.p5,
+            p.p95,
+            p.p50
+        ));
+        let mut checks = Vec::new();
+        if !f.by_price.energy_wh.is_zero() {
+            checks.push(format!(
+                "list price alone gives {} ({} Wh per dollar)",
+                watt_hours(Range { low: f.by_price.energy_wh.p50, high: f.by_price.energy_wh.p50 }),
+                footprint::WH_PER_USD
             ));
         }
+        if f.responses_timed > 0 {
+            checks.push(format!(
+                "per-prompt figures give {}",
+                watt_hours(Range {
+                    low: f.responses_timed as f64 * footprint::PER_PROMPT_WH.low,
+                    high: f.responses_timed as f64 * footprint::PER_PROMPT_WH.high
+                })
+            ));
+        }
+        if !checks.is_empty() {
+            out.push_str(&format!("Cross-checks: {}.\n", checks.join("; ")));
+        }
+        if let Some(path) = table.path.as_deref().filter(|_| table.is_usable()) {
+            out.push_str(&format!("Models listed in {} are estimated from it instead.\n", path.display()));
+        }
+        for w in &table.warnings {
+            out.push_str(&format!("{w}\n"));
+        }
+        out.push_str(
+            "Hosts are assumed from the model's maker. Left out: training, hardware manufacture, idle capacity, this machine and the network.\nHow it works: https://agenttop.dev/energy/\n",
+        );
         out
+    }
+}
+
+/// The method behind a group's figure: the only one, or "mixed".
+fn method_label(f: &Footprint) -> &'static str {
+    let used = [(f.tokens_table, "table"), (f.tokens_time, "time"), (f.tokens_price, "price")];
+    let mut it = used.iter().filter(|(n, _)| *n > 0);
+    match (it.next(), it.next()) {
+        (None, _) => "-",
+        (Some((_, m)), None) => m,
+        _ => "mixed",
     }
 }
 
@@ -569,6 +706,10 @@ fn grams(r: Range) -> String {
 
 fn watt_hours(r: Range) -> String {
     scaled(r, ["Wh", "kWh", "MWh"])
+}
+
+fn litres(r: Range) -> String {
+    scaled(r, ["L", "m³", "ML"])
 }
 
 /// USD, with a `+` when the figure is a floor because some tokens were unpriced.
@@ -705,8 +846,8 @@ mod tests {
     #[test]
     fn an_unchanged_transcript_is_read_from_the_store_with_the_same_numbers() {
         let (path, db, rows) = synced("reuse");
-        let plain = build_with(listed(&path), UNIX_EPOCH, GroupBy::Model, None, false);
-        let stored = build_with(listed(&path), UNIX_EPOCH, GroupBy::Model, Some((db, rows)), false);
+        let plain = build_with(listed(&path), UNIX_EPOCH, GroupBy::Model, None, false, false);
+        let stored = build_with(listed(&path), UNIX_EPOCH, GroupBy::Model, Some((db, rows)), false, false);
         assert_eq!(source(&stored), (0, 1));
         assert_eq!(totals(&stored), totals(&plain));
         assert_eq!(plain.total.sessions, 1);
@@ -720,7 +861,7 @@ mod tests {
             "{\"type\":\"system\",\"subtype\":\"informational\",\"timestamp\":\"2026-09-21T20:30:00.000Z\",\"version\":\"2.1.278\"}\n",
         );
         std::fs::write(&path, text).unwrap();
-        let r = build_with(listed(&path), UNIX_EPOCH, GroupBy::Harness, Some((db, rows)), false);
+        let r = build_with(listed(&path), UNIX_EPOCH, GroupBy::Harness, Some((db, rows)), false, false);
         assert_eq!(source(&r), (0, 0));
         assert_eq!(r.total.sessions, 1);
     }
@@ -728,12 +869,12 @@ mod tests {
     #[test]
     fn a_deleted_transcript_is_counted_from_the_store() {
         let (path, db, rows) = synced("deleted");
-        let before = build_with(listed(&path), UNIX_EPOCH, GroupBy::Day, None, false);
+        let before = build_with(listed(&path), UNIX_EPOCH, GroupBy::Day, None, false, false);
         std::fs::remove_file(&path).unwrap();
-        let gone = build_with(Vec::new(), UNIX_EPOCH, GroupBy::Day, None, true);
+        let gone = build_with(Vec::new(), UNIX_EPOCH, GroupBy::Day, None, true, false);
         assert_eq!(gone.total.sessions, 0);
         assert!(gone.to_plain().contains("`agent-top sync` keeps sessions"));
-        let kept = build_with(Vec::new(), UNIX_EPOCH, GroupBy::Day, Some((db, rows)), false);
+        let kept = build_with(Vec::new(), UNIX_EPOCH, GroupBy::Day, Some((db, rows)), false, false);
         assert_eq!(source(&kept), (1, 0));
         assert_eq!(totals(&kept), totals(&before));
         assert!(kept.to_plain().contains("1 session is only in the store, its transcript deleted."));
@@ -742,17 +883,18 @@ mod tests {
     #[test]
     fn the_energy_view_shows_activity_and_estimates_only_listed_models() {
         let (path, _, _) = synced("energy");
-        let r = build_with(listed(&path), UNIX_EPOCH, GroupBy::Model, None, false);
+        let r = build_with(listed(&path), UNIX_EPOCH, GroupBy::Model, None, false, false);
         let model = r.total.by_model.keys().next().unwrap().clone();
 
         let none = energy::Table::default();
         let plain = r.to_plain_energy(&none);
-        assert!(plain.contains("No energy table, so there is no CO2e estimate."), "{plain}");
-        assert!(!plain.contains("CO2E"), "{plain}");
+        assert!(plain.contains("footprint (experimental)") && plain.contains("Left out: training"), "{plain}");
         let j = r.to_json_with(Some(&none));
         assert_eq!(j["total"]["output_tokens"], r.total.output);
         assert_eq!(j["total"]["uncached_prompt_tokens"].as_u64().unwrap() + r.total.cache_read, r.total.prompt);
         assert!(j["total"].get("estimate").is_none());
+        assert!(j["total"]["footprint"]["co2e_g"]["p50"].is_number(), "{}", j["total"]["footprint"]);
+        assert!(j["footprint_assumptions"]["request_power_kw"]["p50"].is_number());
 
         let text = format!(
             "[grid]\ngco2e_per_kwh = [100, 400]\nsource = \"t\"\nchecked = \"2026-11-28\"\n\n[models.\"{model}\"]\ninput = 1\ncache_write = 1\ncache_read = 1\noutput = 1\nsource = \"t\"\nchecked = \"2026-11-28\"\n"
@@ -760,7 +902,7 @@ mod tests {
         let table = energy::build(&text, PathBuf::from("/tmp/energy.toml"));
         assert!(table.is_usable(), "{:?}", table.warnings);
         let plain = r.to_plain_energy(&table);
-        assert!(plain.contains("CO2E (EST.)") && plain.contains("No provider publishes these figures"), "{plain}");
+        assert!(plain.contains("CO2E (EST.)") && plain.contains("are estimated from it instead"), "{plain}");
         let e = &r.to_json_with(Some(&table))["total"]["estimate"];
         // 1 Wh per million tokens of every kind: the energy is the token count.
         let total = r.total.tokens as f64 / 1e6;
@@ -768,8 +910,8 @@ mod tests {
         assert_eq!(e["unestimated_tokens"], 0);
 
         let other = energy::build(&text.replace(&model, "some-other-model"), PathBuf::from("/tmp/energy.toml"));
-        let plain = r.to_plain_energy(&other);
-        assert!(plain.contains("not in the estimate") && plain.contains(&model), "{plain}");
+        let e = &r.to_json_with(Some(&other))["total"]["estimate"];
+        assert_eq!(e["estimated_tokens"], 0, "{e}");
     }
 
     #[test]
