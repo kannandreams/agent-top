@@ -27,8 +27,12 @@ const JETBRAINS_MONO: &[u8] = include_bytes!("../web/fonts/JetBrainsMono.woff2")
 /// The default address: loopback, so only this machine can open it.
 pub const DEFAULT_ADDR: &str = "127.0.0.1:4320";
 
-/// Sessions that count, in the window, for one harness or all of them.
-const FILTER: &str = "last_activity >= ?1 AND (?2 = '' OR harness = ?2)";
+/// Sessions that count, in the window, for one harness and one project or
+/// all of them. A session with no project is filtered as `unknown`, the name
+/// the groups give it.
+const FILTER: &str = "last_activity >= ?1 AND (?2 = '' OR harness = ?2) AND (?3 = '' OR coalesce(project, 'unknown') = ?3)";
+/// The same, on `counted_sessions` joined as `s`.
+const FILTER_S: &str = "s.last_activity >= ?1 AND (?2 = '' OR s.harness = ?2) AND (?3 = '' OR coalesce(s.project, 'unknown') = ?3)";
 
 /// The answer to one request.
 pub struct Reply {
@@ -145,9 +149,19 @@ impl Params {
         self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str()).unwrap_or("")
     }
 
-    /// `since` in milliseconds since the epoch, and the harness ('' for all).
-    fn filter(&self) -> [Value; 2] {
-        [Value::Integer(self.get("since").parse().unwrap_or(0)), Value::Text(self.get("harness").to_string())]
+    /// `since` in milliseconds since the epoch, the harness and the project
+    /// ('' for all), as `?1`, `?2` and `?3` of [`FILTER`].
+    fn filter(&self) -> [Value; 3] {
+        self.filter_from(self.since())
+    }
+
+    /// The same filter from another start.
+    fn filter_from(&self, since: i64) -> [Value; 3] {
+        [Value::Integer(since), Value::Text(self.get("harness").to_string()), Value::Text(self.get("project").to_string())]
+    }
+
+    fn since(&self) -> i64 {
+        self.get("since").parse().unwrap_or(0)
     }
 }
 
@@ -189,6 +203,10 @@ fn api(route: &str, p: &Params, db: &Path) -> Result<Option<Json>> {
                 "last_sync": one("SELECT max(synced_at) AS at FROM sources")?,
                 "last_received": one("SELECT max(received_at) AS at FROM telemetry_spans")?,
                 "harnesses": rows(r.query("SELECT DISTINCT harness FROM counted_sessions ORDER BY 1")?),
+                "projects": rows(r.query(
+                    "SELECT coalesce(project, 'unknown') AS project, count(*) AS sessions FROM counted_sessions
+                     GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 200"
+                )?),
                 "first_activity": one("SELECT min(last_activity) AS at FROM counted_sessions")?,
                 "energy": energy_meta(agent_top_core::energy::table()),
             })
@@ -227,8 +245,8 @@ fn api(route: &str, p: &Params, db: &Path) -> Result<Option<Json>> {
                     "SELECT count(*) AS compactions, count(DISTINCT s.harness || ' ' || s.session_id) AS sessions,
                             coalesce(sum(c.detected_by = 'prompt-halved'), 0) AS inferred
                      FROM compactions c JOIN counted_sessions s ON s.harness = c.harness AND s.session_id = c.session_id
-                     WHERE s.{}",
-                    FILTER.replace("harness = ?2", "s.harness = ?2")
+                     WHERE {}",
+                    FILTER_S
                 ),
                 &f,
             )?)
@@ -266,7 +284,7 @@ fn api(route: &str, p: &Params, db: &Path) -> Result<Option<Json>> {
             // by harness or day mixes models and methods. A day is the
             // session's last activity, as in the rows above.
             let mut fp: HashMap<String, Footprint> = HashMap::new();
-            for row in footprint_rows(&r, p.get("since").parse().unwrap_or(0), p.get("harness"))? {
+            for row in footprint_rows(&r, &f)? {
                 let name = match p.get("by") {
                     "model" => row.model.clone().unwrap_or_else(|| "unknown".into()),
                     "project" => row.project.clone().unwrap_or_else(|| "unknown".into()),
@@ -284,6 +302,8 @@ fn api(route: &str, p: &Params, db: &Path) -> Result<Option<Json>> {
             groups
         }
         "footprint" => footprint_api(&r, p)?,
+        // The Context view of Insights (RFC-113), across sessions.
+        "contexts" => crate::insights::context(&r, &f, FILTER_S)?,
         "tools" => rows(r.query_with(
             &format!(
                 "WITH ranked AS (
@@ -291,14 +311,14 @@ fn api(route: &str, p: &Params, db: &Path) -> Result<Option<Json>> {
                            row_number() OVER (PARTITION BY p.name ORDER BY p.duration_ms) AS rank,
                            count(*) OVER (PARTITION BY p.name) AS n
                     FROM spans p JOIN counted_sessions s ON s.harness = p.harness AND s.session_id = p.session_id
-                    WHERE p.kind = 'tool' AND p.duration_ms IS NOT NULL AND s.{}
+                    WHERE p.kind = 'tool' AND p.duration_ms IS NOT NULL AND {}
                  )
                  SELECT name, max(n) AS calls, sum(error) AS errors,
                         min(CASE WHEN rank >= 0.5 * n THEN duration_ms END) AS p50_ms,
                         min(CASE WHEN rank >= 0.95 * n THEN duration_ms END) AS p95_ms,
                         max(duration_ms) AS max_ms
                  FROM ranked GROUP BY name ORDER BY calls DESC LIMIT 25",
-                FILTER.replace("harness = ?2", "s.harness = ?2")
+                FILTER_S
             ),
             &f,
         )?),
@@ -306,8 +326,8 @@ fn api(route: &str, p: &Params, db: &Path) -> Result<Option<Json>> {
             &format!(
                 "SELECT m.server, count(*) AS sessions, sum(m.calls) AS calls, sum(m.errors) AS errors, max(m.last_call_at) AS last_call_at
                  FROM mcp_calls m JOIN counted_sessions s ON s.harness = m.harness AND s.session_id = m.session_id
-                 WHERE s.{} GROUP BY 1 ORDER BY 3 DESC",
-                FILTER.replace("harness = ?2", "s.harness = ?2")
+                 WHERE {} GROUP BY 1 ORDER BY 3 DESC",
+                FILTER_S
             ),
             &f,
         )?),
@@ -431,7 +451,7 @@ struct FootprintRow {
 /// timings, then summed.
 /// Every counted session from `from` on, for one harness or all, with its own
 /// footprint.
-fn footprint_rows(r: &Reader, from: i64, harness: &str) -> Result<Vec<FootprintRow>> {
+fn footprint_rows(r: &Reader, f: &[Value; 3]) -> Result<Vec<FootprintRow>> {
     let q = r.query_with(
         &format!(
             "SELECT s.harness, s.session_id, s.model, s.project, s.last_activity,
@@ -439,10 +459,10 @@ fn footprint_rows(r: &Reader, from: i64, harness: &str) -> Result<Vec<FootprintR
                     s.cost_usd, s.unpriced_tokens, coalesce(t.responses_timed, 0), coalesce(t.inference_ms, 0)
              FROM counted_sessions s
              LEFT JOIN ({}) t ON t.harness = s.harness AND t.session_id = s.session_id
-             WHERE s.last_activity >= ?1 AND (?2 = '' OR s.harness = ?2)",
+             WHERE {FILTER_S}",
             agent_top_store::TIMING_SQL
         ),
-        &[Value::Integer(from), Value::Text(harness.to_string())],
+        f,
     )?;
     let table = agent_top_core::energy::table();
     let mut out = Vec::with_capacity(q.rows.len());
@@ -511,13 +531,15 @@ fn footprint_api(r: &Reader, p: &Params) -> Result<Json> {
     let prev_since = (since > 0 && now > since).then(|| (since - (now - since)).max(0));
     let table = agent_top_core::energy::table();
     let (mut now_rows, mut before) = (Vec::new(), Footprint::default());
-    let mut before_sessions = 0u64;
-    for row in footprint_rows(r, prev_since.unwrap_or(since), p.get("harness"))? {
+    let (mut before_sessions, mut before_cost, mut before_tokens) = (0u64, 0.0f64, 0u64);
+    for row in footprint_rows(r, &p.filter_from(prev_since.unwrap_or(since)))? {
         if row.last_activity >= since {
             now_rows.push(row);
         } else {
             before.add(&row.f);
             before_sessions += 1;
+            before_cost += row.cost_usd;
+            before_tokens += row.tokens;
         }
     }
 
@@ -589,6 +611,8 @@ fn footprint_api(r: &Reader, p: &Params) -> Result<Json> {
                 .collect(),
         )
     };
+    let by_context = footprint_by_context(r, &p.filter(), &now_rows)?;
+    let (cost, tokens) = (now_rows.iter().map(|s| s.cost_usd).sum::<f64>(), now_rows.iter().map(|s| s.tokens).sum::<u64>());
     now_rows.sort_by(|a, b| b.f.co2e_g.p50.partial_cmp(&a.f.co2e_g.p50).unwrap_or(std::cmp::Ordering::Equal));
     let top: Vec<Json> = now_rows
         .iter()
@@ -607,7 +631,12 @@ fn footprint_api(r: &Reader, p: &Params) -> Result<Json> {
         "previous_since": prev_since,
         "sessions": now_rows.len(),
         "total": total.to_json(),
-        "previous": prev_since.map(|_| json!({ "sessions": before_sessions, "footprint": before.to_json() })),
+        "cost_usd": cost,
+        "tokens": tokens,
+        "previous": prev_since.map(|_| json!({
+            "sessions": before_sessions, "footprint": before.to_json(), "cost_usd": before_cost, "tokens": before_tokens,
+        })),
+        "by_context": by_context,
         "by_day": list(&groups[0], true),
         "by_model": list(&groups[1], false),
         "by_project": list(&groups[2], false),
@@ -615,6 +644,77 @@ fn footprint_api(r: &Reader, p: &Params) -> Result<Json> {
         "top_sessions": top,
         "assumptions": footprint::assumptions(),
         "table": energy_meta(table),
+    }))
+}
+
+/// The response-time footprint by the context each response carried
+/// (RFC-113). Each timed response is paired with its context point, and the
+/// session's footprint is shared out by the responses' capped durations.
+/// Time the pairing cannot place, and sessions estimated another way, are
+/// totalled apart.
+fn footprint_by_context(r: &Reader, f: &[Value; 3], rows: &[FootprintRow]) -> Result<Json> {
+    use crate::insights::{BUCKET_LABELS, bucket_of, pair};
+    type Key = (String, String, String);
+    let read = |sql: &str| -> Result<HashMap<Key, Vec<(i64, i64)>>> {
+        let q = r.query_with(&format!("{sql} WHERE {FILTER_S} AND x.t IS NOT NULL ORDER BY 1, 2, 3, 4"), f)?;
+        let mut m: HashMap<Key, Vec<(i64, i64)>> = HashMap::new();
+        for row in &q.rows {
+            let t = |i: usize| match row.get(i) {
+                Some(Value::Text(t)) => t.clone(),
+                _ => String::new(),
+            };
+            let n = |i: usize| match row.get(i) {
+                Some(Value::Integer(v)) => *v,
+                _ => 0,
+            };
+            m.entry((t(0), t(1), t(2))).or_default().push((n(3), n(4)));
+        }
+        Ok(m)
+    };
+    let spans = read(
+        "SELECT x.harness, x.session_id, coalesce(x.agent, ''), x.t, x.duration_ms
+         FROM (SELECT harness, session_id, agent, started_at AS t, duration_ms FROM spans
+               WHERE kind = 'inference' AND duration_ms IS NOT NULL) x
+         JOIN counted_sessions s ON s.harness = x.harness AND s.session_id = x.session_id",
+    )?;
+    let points = read(
+        "SELECT x.harness, x.session_id, x.agent, x.t, x.prompt
+         FROM (SELECT harness, session_id, agent, at AS t, prompt FROM context_points) x
+         JOIN counted_sessions s ON s.harness = x.harness AND s.session_id = x.session_id",
+    )?;
+    let mut paired: HashMap<(String, String), Vec<(u64, i64)>> = HashMap::new();
+    for (k, s) in &spans {
+        if let Some(p) = points.get(k) {
+            let p: Vec<(i64, u64)> = p.iter().map(|&(at, prompt)| (at, prompt.max(0) as u64)).collect();
+            paired.entry((k.0.clone(), k.1.clone())).or_default().extend(pair(s, &p));
+        }
+    }
+    let mut buckets = vec![(Footprint::default(), 0u64); BUCKET_LABELS.len()];
+    let (mut unpaired, mut other) = (Footprint::default(), Footprint::default());
+    for s in rows {
+        if s.f.method() != footprint::Method::Time || s.f.inference_ms == 0 {
+            other.add(&s.f);
+            continue;
+        }
+        let all = s.f.inference_ms as f64;
+        let mut placed = 0.0;
+        for &(prompt, ms) in paired.get(&(s.harness.clone(), s.session_id.clone())).map(Vec::as_slice).unwrap_or(&[]) {
+            let k = (ms.clamp(0, footprint::MAX_RESPONSE_MS as i64) as f64 / all).min(1.0 - placed);
+            placed += k;
+            let b = &mut buckets[bucket_of(prompt)];
+            b.0.add(&s.f.share(k));
+            b.1 += 1;
+        }
+        if placed < 1.0 {
+            unpaired.add(&s.f.share(1.0 - placed));
+        }
+    }
+    Ok(json!({
+        "buckets": buckets.iter().zip(BUCKET_LABELS).map(|((f, n), l)| json!({
+            "bucket": l, "responses": n, "co2e_g": f.co2e_g.to_json(), "energy_wh": f.energy_wh.to_json(),
+        })).collect::<Vec<_>>(),
+        "unpaired": { "co2e_g": unpaired.co2e_g.to_json(), "energy_wh": unpaired.energy_wh.to_json() },
+        "other_methods": { "co2e_g": other.co2e_g.to_json(), "energy_wh": other.energy_wh.to_json(), "sessions": other.sessions },
     }))
 }
 

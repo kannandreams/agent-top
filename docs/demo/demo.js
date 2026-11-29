@@ -6,6 +6,12 @@
   const DAY = 86_400_000;
   const key = (s) => String(s || "").replace(/[^A-Za-z0-9._-]/g, "_") || "_";
   const real = window.fetch.bind(window);
+  // The export has every period and harness, not every project, so the demo
+  // has no project filter.
+  document.addEventListener("DOMContentLoaded", () => {
+    const project = document.getElementById("project");
+    if (project) project.closest("label").hidden = true;
+  });
   window.fetch = (input, init) => {
     const url = new URL(String(input), location.href);
     const m = url.pathname.match(/\/api\/([a-z]+)$/);
@@ -20,7 +26,8 @@
       case "tools":
       case "mcp":
       case "sessions":
-      case "footprint": {
+      case "footprint":
+      case "contexts": {
         const since = Number(p.get("since") || 0);
         const range = since ? Math.round((Date.now() - since) / DAY) : 0;
         file = `${m[1]}-${range}-${key(p.get("harness"))}`;

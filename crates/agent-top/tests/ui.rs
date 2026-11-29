@@ -318,6 +318,35 @@ fn a_session_s_context_timeline_is_served_with_its_compactions() {
     let plain = get_json(&ui, "/api/context?harness=claude&id=00000000-1111-2222-3333-555555555555");
     assert!(plain["points"].as_array().unwrap().len() > 1);
     assert!(plain["compactions"].as_array().unwrap().is_empty());
+
+    // Insights, Context view: the two sessions together.
+    let all = get_json(&ui, "/api/contexts?since=0");
+    assert_eq!((all["sessions"].as_i64(), all["with_timeline"].as_i64()), (Some(2), Some(2)));
+    let peaks: i64 = all["peaks"].as_array().unwrap().iter().map(|p| p["sessions"].as_i64().unwrap()).sum();
+    assert_eq!(peaks, 2, "each session in one bucket");
+    let k = &all["compactions"];
+    assert_eq!((k["total"].as_i64(), k["manual"].as_i64(), k["sessions"].as_i64()), (Some(1), Some(1), Some(1)));
+    assert_eq!((k["before_tokens"].as_i64(), k["after_tokens"].as_i64()), (Some(52_000), Some(12_000)));
+    let s = &all["agents"]["subagents"];
+    assert_eq!((s["agents"].as_i64(), s["responses"].as_i64(), s["reread"].as_i64()), (Some(1), Some(2), Some(10_000)));
+    assert!(all["sources"].as_array().unwrap().iter().any(|s| s["name"] == "Read"));
+    let ctx = all["top_sessions"].as_array().unwrap().iter().find(|s| s["session_id"] == "ctx").unwrap();
+    assert_eq!(
+        (ctx["responses"].as_i64(), ctx["reread"].as_i64(), ctx["peak"].as_i64(), ctx["compactions"].as_i64()),
+        (Some(5), Some(82_000), Some(50_000), Some(1)),
+        "{ctx}"
+    );
+    let t = &all["totals"];
+    assert_eq!(t["tool"].as_i64().unwrap() + t["mcp"].as_i64().unwrap() + t["other"].as_i64().unwrap(), t["reread"].as_i64().unwrap());
+    // The project filter reaches every view.
+    let none = get_json(&ui, "/api/contexts?since=0&project=no-such-project");
+    assert_eq!(none["sessions"], 0);
+    assert_eq!(get_json(&ui, "/api/overview?since=0&project=no-such-project")["totals"]["sessions"], 0);
+    assert_eq!(get_json(&ui, "/api/footprint?since=0&project=no-such-project")["sessions"], 0);
+    let projects = get_json(&ui, "/api/meta")["projects"].clone();
+    let first = projects[0]["project"].as_str().unwrap().to_string();
+    let one = get_json(&ui, &format!("/api/overview?since=0&project={first}"));
+    assert_eq!(one["totals"]["sessions"], projects[0]["sessions"]);
 }
 
 #[test]

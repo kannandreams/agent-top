@@ -78,10 +78,10 @@
   <div class="panel stage" data-panel="cost" hidden>
     <div class="txt"><span class="mono">agent-top report</span><h3>What it all cost.</h3><p>Tokens and dollars at list price, by harness, model, project or day, from the transcripts already on disk.</p>
       <ul><li>Unpriced tokens shown, never guessed</li><li>Cache reads and writes split out</li><li>JSON for your own scripts</li></ul><div class="cmd">$ agent-top report --by model</div></div>
-    <div class="shot"><img src="{{ 'screenshots/home-report.png' | url }}" loading="lazy" alt="The Report tab in agent-top ui, dark mode: CO2e and energy cards, CO2e by day, and usage and cost by model"></div>
+    <div class="shot"><img src="{{ 'screenshots/home-report.png' | url }}" loading="lazy" alt="Insights in agent-top ui, dark mode: the Cost view, usage and cost by model"></div>
   </div>
   <div class="panel stage" data-panel="web" hidden>
-    <div class="txt"><span class="mono">agent-top ui</span><h3>A local dashboard for the history.</h3><p>Overview, report, sessions and tools, served on 127.0.0.1 from the local store. Open a session for its run graph and turns.</p>
+    <div class="txt"><span class="mono">agent-top ui</span><h3>A local dashboard for the history.</h3><p>Overview, insights, sessions and tools, served on 127.0.0.1 from the local store. Open a session for its run graph and turns.</p>
       <ul><li>Read-only, no login, no cloud</li><li>CSV export</li></ul><div class="cmd">$ agent-top ui</div></div>
     <div class="shot"><img src="{{ 'screenshots/home-run-graph.png' | url }}" loading="lazy" alt="A session open beside the session list: the run graph of its subagents and one subagent's span waterfall"></div>
   </div>
@@ -119,7 +119,7 @@
   <div class="pad">
     <div class="sec-head">
       <div><span class="badge"><b></b>Footprint <em class="exp">Experimental</em></span><h2 style="margin-top:18px">What your tokens cost the planet.</h2></div>
-      <p>agent-top times every response your agents wait for and estimates the energy, CO2e and water behind it, as a median and a 90% interval, from published research. No setup. The Footprint tab in <a href="{{ 'store/ui/' | url }}">agent-top ui</a> shows it beside the change on the period before.</p>
+      <p>agent-top times every response your agents wait for and estimates the energy, CO2e and water behind it, as a median and a 90% interval, from published research. No setup. The Footprint view in <a href="{{ 'store/ui/' | url }}">agent-top ui</a> shows it beside the change on the period before.</p>
     </div>
     <div class="eco-tools">
       <div class="seg" role="group" aria-label="Period"><button type="button" data-p="7" aria-pressed="false">7 days</button><button type="button" data-p="30" aria-pressed="true">30 days</button><button type="button" data-p="90" aria-pressed="false">90 days</button></div>

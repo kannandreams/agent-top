@@ -5,7 +5,10 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
-- `agent-top ui` has a Footprint tab (experimental). It shows:
+- `agent-top ui` replaces the Report tab with Insights, which has three views: Cost (the old report), Footprint and Context. Old `#report` and `#footprint` links still work. ([#118](https://github.com/kannandreams/agent-top/pull/118))
+- Insights, Context view: tokens re-read, peak context, what fills it, compactions by day, the cost of re-reading, how fast context fills by model or project, and the heaviest sessions. ([#118](https://github.com/kannandreams/agent-top/pull/118))
+- `agent-top ui` has a project filter beside the range and harness, on every tab. ([#118](https://github.com/kannandreams/agent-top/pull/118))
+- `agent-top ui` has a Footprint view (experimental). It shows:
   - CO2e, energy and water, each as a median with a 90% interval;
   - the change on the period before;
   - the methods compared;
@@ -13,10 +16,11 @@ All notable changes to this project are documented here. The format follows [Kee
   - shares by model, project and harness;
   - the heaviest sessions;
   - what the figure leaves out. ([#116](https://github.com/kannandreams/agent-top/pull/116))
+- The Footprint view shows CO2e per unit of work (per response, per hour of model time, per session, per dollar and per million tokens) and by context size. ([#118](https://github.com/kannandreams/agent-top/pull/118))
 
 ### Changed
 - `agent-top report --energy` estimates every timed or priced session with no setup: response time × server power from published research (Jegham et al. 2025), or list price where there is no timing. `--json` adds a `footprint` object with `{p5, p50, p95}` figures. ([#116](https://github.com/kannandreams/agent-top/pull/116))
-- The Report tab's CO2e and energy columns show the median footprint of every row. Models listed in `energy.toml` still use your figures. ([#116](https://github.com/kannandreams/agent-top/pull/116))
+- The Cost view's CO2e and energy columns show the median footprint of every row. Models listed in `energy.toml` still use your figures. ([#116](https://github.com/kannandreams/agent-top/pull/116))
 
 ## [0.31.0] - 2026-11-28
 
