@@ -957,9 +957,9 @@ function footprint(d) {
       el("p", { class: "foot-note", text: "No session in this range has response timings or priced tokens, and no model is in an energy table." })));
     return;
   }
-  box.replaceChildren(headline(d), intensity(d), methods(d), byDay(d),
+  box.replaceChildren(...headline(d), intensity(d), methods(d), byDay(d),
     el("div", { class: "grid2" }, byContext(d), el("section", { class: "card", id: "fp-shares" })),
-    heaviest(d), comparisons(d), truth(d));
+    heaviest(d), truth(d));
   shares(d);
 }
 
@@ -977,13 +977,14 @@ function headline(d) {
     el("div", { class: "fp-change " + c.cls }, el("span", { class: "arrow", "aria-hidden": "true", text: c.cls === "up" ? "▲" : c.cls === "down" ? "▼" : "" }), c.text),
     prev && days ? el("div", { class: "sub", text: `${compact(t.responses_timed)} timed responses against ${compact(prev.responses_timed)} in the ${days} days before.` }) : null);
   const covered = tokens - t.tokens_by_method.none;
-  return el("section", { class: "kpis fp-kpis", "aria-label": "Footprint totals" },
-    hero,
+  // The headline and its comparisons first, then the other totals in a row.
+  return [el("section", { class: "fp-top", "aria-label": "Footprint" }, hero, comparisons(d)),
+    el("section", { class: "kpis fp-tiles", "aria-label": "Footprint totals" },
     kpi("Energy, estimated", one(t.energy_wh.p50, WH), `90%: ${span(t.energy_wh, WH)}`),
     kpi("Water, estimated", one(t.water_l.p50, L), `90%: ${span(t.water_l, L)}, most of it for generating the electricity`),
     kpi("Model time", dur(Math.round(t.inference_hours * 3600000)), `${compact(t.responses_timed)} timed responses, each capped at 10 minutes`),
     kpi("Estimated", pct(covered, tokens) + "%", `of ${compact(tokens)} tokens: ` + ["time", "price", "table"].filter((k) => t.tokens_by_method[k] > 0)
-      .map((k) => `${METHOD[k]} ${pctText(t.tokens_by_method[k], tokens)}%`).join(", "), meter(tokens ? covered / tokens : 0, 24), covered < tokens ? "warn" : ""));
+      .map((k) => `${METHOD[k]} ${pctText(t.tokens_by_method[k], tokens)}%`).join(", "), meter(tokens ? covered / tokens : 0, 24), covered < tokens ? "warn" : ""))];
 }
 
 // Each method's energy for the period on one logarithmic axis, so where they
@@ -1128,7 +1129,7 @@ function cmpIcon(parts) {
 
 function comparisons(d) {
   const q = d.total.co2e_g;
-  const card = el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", { text: "Put another way" }), el("span", { class: "note", text: "at the median" })));
+  const card = el("section", { class: "card fp-equiv" }, el("div", { class: "card-head" }, el("h2", { text: "Put another way" }), el("span", { class: "note", text: "at the median" })));
   if (!(q.p5 > 0) || q.p95 / q.p5 > 5) {
     card.append(el("p", { class: "foot-note", text: "The interval is wider than 5×, so no comparison is drawn." }));
     return card;
