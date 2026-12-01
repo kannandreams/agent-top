@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.32.1] - 2026-12-01
+
+### Changed
+- Insights, Footprint view: the CO2e card is smaller and sits beside its comparisons (a car, a tree seedling and sea ice, with icons), and energy, water, model time and coverage follow in one row. ([#121](https://github.com/kannandreams/agent-top/pull/121), [#122](https://github.com/kannandreams/agent-top/pull/122))
+
 ## [0.32.0] - 2026-11-29
 
 ### Highlights
