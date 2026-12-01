@@ -1115,6 +1115,17 @@ function heaviest(d) {
 
 // Comparisons at the median, with the interval, drawn only when the interval
 // is within 5×: wider than that, any comparison claims more than is known.
+// The home page's comparison icons, as [tag, attrs] lists; "soft" is the fill.
+const CMP_CAR = [["path", { class: "soft", d: "M6 34h40v6H6z" }], ["path", { d: "M6 34h40v6H6zM12 34l6-10h16l6 10" }],
+  ["circle", { class: "hole", cx: 15, cy: 41, r: 4 }], ["circle", { class: "hole", cx: 37, cy: 41, r: 4 }]];
+const CMP_TREE = [["path", { d: "M26 46V30" }], ["circle", { class: "soft", cx: 26, cy: 20, r: 12 }], ["circle", { cx: 26, cy: 20, r: 12 }], ["path", { d: "M14 46h24" }]];
+const CMP_ICE = [["path", { d: "M2 38c6-3 10 3 16 0s10-3 16 0 10 3 16 0" }], ["path", { class: "soft", d: "M10 32l6-14 10 4 8-8 8 18z" }], ["path", { d: "M10 32l6-14 10 4 8-8 8 18z" }]];
+function cmpIcon(parts) {
+  const s = svg("svg", { class: "cmp-icon", viewBox: "0 0 52 52", "aria-hidden": "true" });
+  for (const [tag, attrs] of parts) s.append(svg(tag, attrs));
+  return s;
+}
+
 function comparisons(d) {
   const q = d.total.co2e_g;
   const card = el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", { text: "Put another way" }), el("span", { class: "note", text: "at the median" })));
@@ -1135,10 +1146,12 @@ function comparisons(d) {
       : { value: (g) => kg(g) / (60 / 3652.5), unit: "days", what: "of one urban tree seedling's growth to take it back", src: "EPA: 60 kg CO2 per seedling over 10 years" },
     { value: (g) => (kg(g) / 1000) * 3 / 0.06237, unit: "A4 sheets", what: "of September Arctic sea ice lost", src: "Notz and Stroeve 2016: 3 m² per tonne" },
   ];
-  card.append(el("div", { class: "fp-compare" }, ...items.map((it) =>
-    el("div", { class: "fp-cmp" }, el("div", { class: "fp-cmp-v" }, fmt(it.value(q.p50)), el("span", { text: " " + it.unit })),
-      el("div", { class: "fp-cmp-w", text: it.what }),
-      el("div", { class: "fp-cmp-r", text: `${fmt(it.value(q.p5))}–${fmt(it.value(q.p95))} ${it.unit} · ${it.src}` })))));
+  const icons = [CMP_CAR, CMP_TREE, CMP_ICE];
+  card.append(el("div", { class: "fp-compare" }, ...items.map((it, i) =>
+    el("div", { class: "fp-cmp fp-cmp-icon" }, cmpIcon(icons[i]),
+      el("div", {}, el("div", { class: "fp-cmp-v" }, fmt(it.value(q.p50)), el("span", { text: " " + it.unit })),
+        el("div", { class: "fp-cmp-w", text: it.what }),
+        el("div", { class: "fp-cmp-r", text: `${fmt(it.value(q.p5))}–${fmt(it.value(q.p95))} ${it.unit} · ${it.src}` }))))));
   return card;
 }
 
