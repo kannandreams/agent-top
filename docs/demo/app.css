@@ -390,11 +390,21 @@ td.est { white-space: nowrap; color: var(--ink); }
 .fp-cmp-v span { font-size: 14px; letter-spacing: 0; color: var(--muted); font-weight: 400; }
 .fp-cmp-w { color: var(--ink-2); font-size: 13px; }
 .fp-cmp-r { color: var(--faint); font: 11.5px var(--mono); }
-.fp-cmp-icon { grid-template-columns: 52px 1fr; gap: 16px; align-items: start; }
+.fp-cmp-icon { gap: 10px; }
 .fp-cmp-icon > div { display: grid; gap: 4px; }
-.cmp-icon { width: 52px; height: 52px; fill: none; stroke: var(--ink); stroke-width: 1.5; }
-.cmp-icon .soft { fill: var(--rail); stroke: none; }
+.cmp-icon { width: 44px; height: 44px; fill: none; stroke: var(--accent); stroke-width: 1.6; }
+.cmp-icon .soft { fill: color-mix(in srgb, var(--accent) 16%, transparent); stroke: none; }
 .cmp-icon .hole { fill: var(--card); }
+/* The headline row: a compact CO2e card beside its comparisons. */
+.fp-top { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(0, 2.2fr); gap: 20px; }
+.fp-top .kpi.hero { grid-row: auto; padding: 18px 20px; }
+.fp-top .kpi.hero .value { font-size: 44px; margin-top: 4px; }
+.fp-equiv .fp-compare { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.fp-equiv .fp-cmp { padding-top: 14px; padding-bottom: 0; }
+.fp-equiv .fp-cmp-v { font-size: 28px; }
+@media (max-width: 720px) { .fp-equiv .fp-compare { grid-template-columns: 1fr; } }
+.kpis.fp-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .fp-top { grid-template-columns: 1fr; } .kpis.fp-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .fp-truth { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 0; border-top: 1px solid var(--line); }
 .fp-truth-col { padding: 14px 18px 0 0; }
 .fp-truth-col + .fp-truth-col { padding-left: 18px; border-left: 1px solid var(--line); }
