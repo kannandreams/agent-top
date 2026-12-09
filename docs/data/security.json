@@ -1,12 +1,12 @@
 {
   "vulnerabilities": 0,
   "warnings": 0,
-  "dependencies": 279,
+  "dependencies": 287,
   "advisory_db": {
-    "advisories": 1243,
-    "commit": "b50980aad8b8",
-    "updated": "2026-09-09"
+    "advisories": 1630,
+    "commit": "94bf588e60c2",
+    "updated": "2026-12-09"
   },
-  "checked_at": "2026-09-10",
+  "checked_at": "2026-12-09",
   "tool": "cargo-audit 0.22.2"
 }
