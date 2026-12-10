@@ -213,6 +213,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # A re-run after a later step failed finds the release already made.
+          # Skip it, as the tap and crates.io steps skip what already landed,
+          # so a plain re-run finishes the release.
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "::notice::release $GITHUB_REF_NAME already exists; leaving it as is"
+            exit 0
+          fi
           gh release create "$GITHUB_REF_NAME" staging/* \
             --title "agent-top $GITHUB_REF_NAME" \
             --notes "$NOTES"
