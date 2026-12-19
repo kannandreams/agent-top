@@ -157,6 +157,9 @@ extra:
     how-to/claude-code-cost.md: Per session and over a month
     how-to/orphaned-mcp-servers.md: Servers still running after the agent quit
     how-to/slow-agent.md: Tools, the model, or a stuck call
+    how-to/all-agents.md: Every harness in one table
+    how-to/codex-usage-limits.md: The 5-hour and weekly windows
+    how-to/context-window.md: Each tool's share, and the compactions
     live-view.md: Every panel and where its numbers come from
     views-and-panes.md: Popups, pinned panels and multiplexer panes
     context-timeline.md: Prompt size, compactions and what filled them
@@ -176,7 +179,7 @@ extra:
   # Sections in the Docs menu, by column; any section not named here goes in
   # the strip along the bottom.
   menu_columns:
-    - [How to, Using agent-top]
+    - [Using agent-top]
     - [Cost, Harnesses]
     - [Local store]
   # Icons for the top-level sidebar entries, by title, applied by
@@ -228,10 +231,6 @@ plugins:
 
 nav:
   - Getting started: getting-started.md
-  - How to:
-      - See what Claude Code has cost: how-to/claude-code-cost.md
-      - Find leftover MCP servers: how-to/orphaned-mcp-servers.md
-      - Find out why an agent is slow: how-to/slow-agent.md
   - Using agent-top:
       - The live view: live-view.md
       - Views and panes: views-and-panes.md
@@ -252,6 +251,15 @@ nav:
       - Schema: store/schema.md
   - Harnesses:
       - Harness support: harnesses.md
+  # Question-led pages for readers arriving from search; kept below the
+  # reference sections so a developer reading the docs is not routed through them.
+  - How to:
+      - See what Claude Code has cost: how-to/claude-code-cost.md
+      - Find leftover MCP servers: how-to/orphaned-mcp-servers.md
+      - Find out why an agent is slow: how-to/slow-agent.md
+      - See all your agents at once: how-to/all-agents.md
+      - Check Codex usage limits: how-to/codex-usage-limits.md
+      - See what filled the context: how-to/context-window.md
   - Project:
       - Why agent-top exists: why-this-exists.md
       - Vision: vision.md
