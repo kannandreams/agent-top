@@ -12,6 +12,7 @@
 site_name: agent-top
 site_description: htop for local coding agents. Processes, subagents, MCP servers, tokens and cost in one terminal view.
 site_url: https://agenttop.dev
+site_author: Kannan Kalidasan
 repo_url: https://github.com/kannandreams/agent-top
 repo_name: kannandreams/agent-top
 edit_uri: edit/main/docs/
@@ -75,9 +76,80 @@ hooks:
   - docs/hooks/security_scan.py
   - docs/hooks/recent_posts.py
   - docs/hooks/repo_stars.py
+  - docs/hooks/seo.py
 
 extra:
   generator: false
+  # Search and answer-engine metadata, used by docs/hooks/seo.py and
+  # docs/overrides/main.html. The home page's <title>: Material would print
+  # "agent-top - agent-top". Keep it under 60 characters.
+  home_title: "agent-top: htop for Claude Code, Codex and Gemini CLI"
+  author_url: https://github.com/kannandreams
+  # The two lines at the top of llms.txt and llms-full.txt.
+  llms_summary: >-
+    htop for local coding agents. A terminal dashboard that reads the
+    transcripts Claude Code, Codex, Gemini CLI, OpenCode and Kodelet already
+    write, and the process table the OS already keeps, and shows every session
+    in one place: what each is doing, its tokens and cost, and which helper
+    processes it has left behind.
+  llms_details: >-
+    agent-top is a single Rust binary for macOS and Linux, MIT licensed, source
+    at https://github.com/kannandreams/agent-top. Install it with
+    `brew install kannandreams/tap/agent-top` or `cargo binstall agent-top`. It
+    is read-only: it never signals, restarts or configures an agent. The only
+    network call it makes on its own is a daily version check to crates.io
+    that carries no session data, turned off with AGENT_TOP_NO_UPDATE_CHECK=1.
+  # featureList in the home page's structured data.
+  features:
+    - Live view of every Claude Code, Codex, Gemini CLI, OpenCode and Kodelet session
+    - Token and cost accounting across harnesses, at list price
+    - Subagents nested under their parent session
+    - MCP server calls, errors and memory, with orphaned servers flagged
+    - Cross-harness cost report by harness, model, project or day
+    - Context window timeline with every compaction
+    - Tool call tracing exported to Perfetto and OpenTelemetry
+    - Local SQLite store with read-only SQL and a web dashboard
+    - OpenTelemetry receiver for your own agents
+  # The home page's questions and answers, shown on the page and repeated as
+  # FAQPage structured data. Backticks become <code> on the page.
+  faq:
+    - q: What is agent-top?
+      a: >-
+        agent-top is a terminal dashboard, like htop, for the coding agents
+        running on your machine. It shows every Claude Code, Codex, Gemini
+        CLI, OpenCode and Kodelet session in one table, with its state, tokens,
+        cost, subagents and the MCP servers it started.
+    - q: Which coding agents does agent-top support?
+      a: >-
+        Claude Code, Codex, Gemini CLI, OpenCode and Kodelet, read from the
+        transcripts each one writes, with nothing to set up in the agent. Any
+        other agent can send OpenTelemetry spans to `agent-top serve --listen`.
+    - q: How do I see what Claude Code or Codex has cost?
+      a: >-
+        Run `agent-top` for the cost of each running session, or
+        `agent-top report` for the total across every harness, grouped by
+        harness, model, project or day. Cost is the token counts in the
+        harness's own transcript at list price; OpenCode and Kodelet costs are
+        the ones they record. A model with no known price is shown as
+        unpriced, never guessed.
+    - q: What is an orphaned MCP server?
+      a: >-
+        An MCP server process that is still running after the agent that
+        started it has exited. agent-top lists each agent's MCP servers with
+        their calls, errors, CPU and memory, and marks a server red when its
+        agent is gone. `agent-top mcp` opens straight on that list.
+    - q: Does agent-top send my data anywhere?
+      a: >-
+        No. It reads files and the process table on your own machine and never
+        writes to, signals or connects to an agent. Its only network call of
+        its own is a daily version check to crates.io with no session data in
+        it; `AGENT_TOP_NO_UPDATE_CHECK=1` turns that off.
+    - q: How do I install agent-top?
+      a: >-
+        `brew install kannandreams/tap/agent-top` on macOS or Linux, or
+        `cargo binstall agent-top`. Either gives you one static binary with no
+        runtime, no daemon and nothing to configure. Then run `agent-top` in
+        any terminal.
   # One line under each page in the header's Docs menu
   # (docs/overrides/partials/header.html), by source path.
   menu_notes:
