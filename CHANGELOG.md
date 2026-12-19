@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.32.3] - 2026-12-19
+
+### Changed
+- No change to the binary; the crates.io pages gain a homepage link, keywords and categories, and the docs site gains a How to section. ([#127](https://github.com/kannandreams/agent-top/pull/127), [#129](https://github.com/kannandreams/agent-top/pull/129), [#130](https://github.com/kannandreams/agent-top/pull/130))
+
 ## [0.32.2] - 2026-12-09
 
 ### Security
