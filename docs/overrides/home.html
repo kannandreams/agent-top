@@ -178,6 +178,18 @@
   </div>
 </section>
 
+<section class="row pad faq" id="faq">
+  <div class="sec-head">
+    <h2>Questions.</h2>
+    <p>The short answers. Each one has a page in the docs.</p>
+  </div>
+  <dl>
+    {% for item in config.extra.faq %}
+    <div><dt>{{ item.q }}</dt><dd>{{ item.html }}</dd></div>
+    {% endfor %}
+  </dl>
+</section>
+
 <section class="row close pad">
   <svg class="close-logo" aria-hidden="true"><use href="#logo"/></svg>
   <h2>See every agent at once.</h2>

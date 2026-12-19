@@ -21,7 +21,7 @@ Every route ends at the same single binary: no Python, no Node, no daemon. Witho
 agent-top
 ```
 
-That is the whole setup. Start it in any terminal while your agents run. It finds Claude Code, Codex, Gemini CLI and OpenCode sessions on its own, from the process table and the transcripts each harness writes.
+That is the whole setup. Start it in any terminal while your agents run. It finds Claude Code, Codex, Gemini CLI, OpenCode and Kodelet sessions on its own, from the process table and the transcripts each harness writes.
 
 If the table is empty, no supported agent is running or has written a transcript in the last 30 minutes. `agent-top --json` prints everything it found, which is the quickest way to see why a session is missing.
 

@@ -7,6 +7,10 @@ authors.workspace = true
 repository.workspace = true
 readme.workspace = true
 description.workspace = true
+homepage.workspace = true
+documentation = "https://agenttop.dev/getting-started/"
+keywords = ["claude-code", "codex", "coding-agent", "llm", "tui"]
+categories = ["command-line-utilities", "development-tools"]
 
 [[bin]]
 name = "agent-top"

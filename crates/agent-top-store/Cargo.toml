@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
+homepage.workspace = true
+keywords = ["claude-code", "coding-agent", "llm", "sqlite", "observability"]
+categories = ["development-tools"]
 readme = "README.md"
 description = "The local SQLite store behind `agent-top sync`: sessions, spans and MCP calls kept after a harness deletes its transcripts."
 

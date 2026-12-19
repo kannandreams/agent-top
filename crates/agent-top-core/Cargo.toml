@@ -10,6 +10,9 @@ repository.workspace = true
 # look like a duplicate of it.
 readme = "README.md"
 description = "Discovery, accounting and process-tree model for agent-top (no terminal dependencies)."
+homepage.workspace = true
+keywords = ["claude-code", "codex", "coding-agent", "llm", "transcript"]
+categories = ["development-tools"]
 
 [dependencies]
 anyhow.workspace = true

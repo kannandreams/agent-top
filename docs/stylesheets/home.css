@@ -195,6 +195,12 @@ h2 { font-weight: 500; font-size: 40px; letter-spacing: -.02em; line-height: 1.0
 .close .btn.solid { background: #fff; color: var(--ink); border-color: #fff; }
 .close .btn.ghost { color: #fff; border-color: #5a6172; }
 .close-logo { width: 96px; height: 96px; fill: #fff; display: block; margin: 0 auto 24px; }
+/* questions */
+.faq dl { display: grid; grid-template-columns: 1fr 1fr; gap: 36px 56px; margin: 0; }
+.faq dt { font-weight: 500; font-size: 18px; letter-spacing: -.01em; }
+.faq dd { margin: 8px 0 0; color: var(--muted); max-width: 60ch; }
+.faq code { white-space: nowrap; font: 13px var(--mono); color: var(--ink); background: var(--sheet); border: 1px solid var(--line); padding: 1px 5px; border-radius: 3px; }
+
 footer { display: grid; grid-template-columns: 1.4fr repeat(4, 1fr); gap: 24px; padding: 48px 64px; font-size: 14px; }
 footer h5 { margin: 0 0 10px; font: 500 11px var(--mono); color: var(--faint); }
 footer a { display: block; color: var(--muted); text-decoration: none; padding: 3px 0; }
@@ -202,7 +208,7 @@ footer a:hover { color: var(--ink); }
 
 @media (max-width: 900px) {
   .pad { padding: 48px 16px; }
-  .hero, .sec-head, .stage, .eco-grid, .truth, .how { grid-template-columns: 1fr; }
+  .hero, .sec-head, .stage, .eco-grid, .truth, .how, .faq dl { grid-template-columns: 1fr; }
   .hero .copy { padding: 48px 16px; } h1 { font-size: 40px; }
   .instrument { min-height: 440px; border-left: 0; border-top: 1px solid var(--line); }
   .scope { transform: scale(.64); }

@@ -489,7 +489,7 @@ def export(port):
     html = html.replace('href="/app.css"', 'href="app.css"').replace('href="/favicon.svg"', 'href="favicon.svg"').replace(
         '<script src="/app.js" defer></script>',
         '<script src="demo.js"></script>\n<script src="app.js" defer></script>')
-    html = html.replace("<title>agent-top</title>", "<title>agent-top ui demo</title>")
+    html = html.replace("<title>agent-top</title>", '<title>agent-top ui demo: a local dashboard for coding-agent cost and traces</title>\n<meta name="description" content="Try agent-top ui in the browser on invented sessions: cost by model and project, tool latency, MCP errors and a run graph of each session\'s subagents.">\n<link rel="canonical" href="https://agenttop.dev/demo/">')
     html = re.sub(r'<footer class="foot" id="foot">.*?</footer>',
                   '<footer class="foot" id="foot">A demo of <code>agent-top ui</code> on invented sessions. '
                   'Run <code>agent-top sync &amp;&amp; agent-top ui</code> to see your own. '
