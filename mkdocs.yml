@@ -154,6 +154,9 @@ extra:
   # (docs/overrides/partials/header.html), by source path.
   menu_notes:
     getting-started.md: Install, first run, the keys
+    how-to/claude-code-cost.md: Per session and over a month
+    how-to/orphaned-mcp-servers.md: Servers still running after the agent quit
+    how-to/slow-agent.md: Tools, the model, or a stuck call
     live-view.md: Every panel and where its numbers come from
     views-and-panes.md: Popups, pinned panels and multiplexer panes
     context-timeline.md: Prompt size, compactions and what filled them
@@ -173,13 +176,14 @@ extra:
   # Sections in the Docs menu, by column; any section not named here goes in
   # the strip along the bottom.
   menu_columns:
-    - [Using agent-top]
+    - [How to, Using agent-top]
     - [Cost, Harnesses]
     - [Local store]
   # Icons for the top-level sidebar entries, by title, applied by
   # docs/hooks/nav_icons.py. Names are Material's bundled icon paths.
   nav_icons:
     Getting started: octicons/rocket-16
+    How to: octicons/question-16
     Using agent-top: octicons/terminal-16
     Cost: octicons/credit-card-16
     Local store: octicons/database-16
@@ -224,6 +228,10 @@ plugins:
 
 nav:
   - Getting started: getting-started.md
+  - How to:
+      - See what Claude Code has cost: how-to/claude-code-cost.md
+      - Find leftover MCP servers: how-to/orphaned-mcp-servers.md
+      - Find out why an agent is slow: how-to/slow-agent.md
   - Using agent-top:
       - The live view: live-view.md
       - Views and panes: views-and-panes.md

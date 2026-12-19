@@ -97,6 +97,7 @@ def on_page_context(context, page, config, nav):
     site = config["site_url"]
     extra = config["extra"]
     meta = page.meta
+    title = meta.get("title") or page.title
     description = meta.get("description") or config["site_description"]
     url = page.canonical_url or site
     author = {
@@ -159,7 +160,7 @@ def on_page_context(context, page, config, nav):
         block = {
             "@context": "https://schema.org",
             "@type": "BlogPosting" if is_post else "TechArticle",
-            "headline": page.title,
+            "headline": title,
             "description": description,
             "url": url,
             "image": image,
@@ -181,7 +182,7 @@ def on_page_context(context, page, config, nav):
 
     meta["at_jsonld"] = blocks
     _pages[page.file.src_uri] = (
-        page.title,
+        title,
         url,
         description,
         page.markdown or "",
