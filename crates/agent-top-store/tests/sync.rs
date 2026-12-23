@@ -417,3 +417,45 @@ fn a_session_with_no_stamp_is_written_only_when_it_reads_differently() {
     std::fs::write(&path, text).unwrap();
     assert_eq!(store.sync_with(&adapter, &src, None).unwrap(), stats(1, 0));
 }
+
+/// Each prompt is stored with its kind and size; its text is not.
+#[test]
+fn prompts_are_stored_as_sizes() {
+    let dir = TempDir::new();
+    let path = dir.0.join("prompts.jsonl");
+    let line = |at: &str, content: &str| {
+        format!(
+            r#"{{"type":"user","timestamp":"2026-12-23T09:00:{at}.000Z","sessionId":"p1","cwd":"/home/u/code/shop","message":{{"role":"user","content":{content}}}}}"#
+        )
+    };
+    std::fs::write(
+        &path,
+        [
+            line("00", r#""a secret plan""#),
+            line("01", r#""<command-name>/compact</command-name>""#),
+            line("02", r#""<task-notification>done</task-notification>""#),
+            r#"{"type":"assistant","timestamp":"2026-12-23T09:00:03.000Z","message":{"id":"m1","model":"claude-sonnet-5","stop_reason":"end_turn","content":[],"usage":{"input_tokens":1,"output_tokens":1}}}"#.into(),
+        ]
+        .join("\n")
+            + "\n",
+    )
+    .unwrap();
+    let mut store = Store::open(&dir.0.join("agent-top.db")).unwrap();
+    store.sync_sources(&[source(Harness::Claude, &path)], None).unwrap();
+    let rows: Vec<(i64, String, i64, i64)> = store
+        .connection()
+        .prepare("SELECT seq, kind, chars, words FROM prompts WHERE harness = 'claude' AND session_id = 'prompts' ORDER BY seq")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(rows, [(0, "typed".into(), 13, 3), (1, "command".into(), 8, 1)]);
+    let bytes = std::fs::read(dir.0.join("agent-top.db")).unwrap();
+    assert!(!bytes.windows(6).any(|w| w == b"secret"), "the text is not in the file");
+    let day: (String, i64, i64) = store
+        .connection()
+        .query_row("SELECT day, prompts, commands FROM prompts_by_day", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap();
+    assert_eq!(day, ("2026-12-23".into(), 1, 1));
+}

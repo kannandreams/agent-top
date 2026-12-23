@@ -361,3 +361,37 @@ fn requests_it_should_not_serve_are_refused() {
     assert_eq!(request(ui.port, "GET", "/../Cargo.toml", &host).0, 404);
     assert_eq!(request(ui.port, "GET", "/", &format!("localhost:{}", ui.port)).0, 200);
 }
+
+/// Insights, Prompts view: counts and sizes from the store's prompts table,
+/// with days and hours in the time zone the page asks for.
+#[test]
+fn the_prompts_view_counts_what_the_person_sent() {
+    let ui = start_with("prompts", |projects| {
+        let line = |at: &str, content: &str| {
+            format!(
+                r#"{{"type":"user","timestamp":"2026-12-21T23:{at}:00.000Z","sessionId":"pr","cwd":"/Users/dev/code/shop","message":{{"role":"user","content":{content}}}}}"#
+            )
+        };
+        let reply = r#"{"type":"assistant","timestamp":"2026-12-21T23:59:00.000Z","message":{"id":"m1","model":"claude-sonnet-5","stop_reason":"end_turn","content":[],"usage":{"input_tokens":5,"output_tokens":5}}}"#;
+        let text = [
+            line("30", r#""add a test for the cart""#),
+            line("31", r#""<command-name>/compact</command-name>""#),
+            line("32", r#""<task-notification>done</task-notification>""#),
+            reply.to_string(),
+        ]
+        .join("\n");
+        std::fs::write(projects.join("pr.jsonl"), text + "\n").unwrap();
+    });
+    let utc = get_json(&ui, "/api/prompts?since=0&tz=0");
+    let t = &utc["totals"];
+    assert_eq!((t["prompts"].as_i64(), t["commands"].as_i64(), t["max"].as_i64()), (Some(1), Some(1), Some(23)), "{t}");
+    let shop = utc["by_project"].as_array().unwrap().iter().find(|p| p["project"] == "shop").unwrap();
+    assert_eq!(shop["prompts"], 1);
+    assert_eq!(utc["by_day"][0]["day"], "2026-12-21");
+    // 2026-12-21 is a Monday: both lines at 23:00 UTC, Tuesday 00:00 an hour east.
+    assert_eq!(utc["heatmap"][0][23], 2);
+    let east = get_json(&ui, "/api/prompts?since=0&tz=60");
+    assert_eq!(east["heatmap"][1][0], 2);
+    assert_eq!(east["tz"], 60);
+    assert!(utc["coverage"].as_array().unwrap().iter().any(|c| c["harness"] == "claude" && c["with_prompts"].as_i64() > Some(0)));
+}

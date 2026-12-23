@@ -91,6 +91,10 @@ const ABOUT: &[(&str, &str)] = &[
         "one row per compaction: tokens before, the summary's own size, and the first prompt after; seq is the first response after it",
     ),
     ("compaction_sources", "the largest sources in the context when a compaction cleared it (estimated)"),
+    (
+        "prompts",
+        "one row per prompt the person sent: time, kind (typed, command, shell) and size in chars, words and lines; never the text",
+    ),
     ("sources", "the transcripts synced, with the size and time last read"),
     ("counted_sessions", "sessions with tokens or turns, plus a tokens column; what report counts"),
     ("cost_by_day", "sessions, tokens and cost per UTC day of last activity"),
@@ -99,6 +103,7 @@ const ABOUT: &[(&str, &str)] = &[
     ("cost_by_project", "sessions, tokens and cost per project (last two path components)"),
     ("tool_latency", "calls, errors and p50, p95 and max duration per tool name"),
     ("mcp_errors", "calls, errors and error rate per MCP server"),
+    ("prompts_by_day", "typed prompts, slash commands and shell lines per UTC day, with sessions and the average typed length"),
     ("compactions_by_day", "compactions and the sessions that had them per UTC day; inferred counts those the harness did not record"),
 ];
 

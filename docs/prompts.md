@@ -60,6 +60,6 @@ Each harness also writes messages in your place, and those are not counted:
 ## Limits
 
 - OpenCode and Kodelet prompts are not counted yet.
-- Only transcripts on disk are read. The [local store](store/index.md) keeps no prompts, so a session whose transcript was deleted is missing.
+- The command reads only transcripts on disk, so a session whose transcript was deleted is missing. The [local store](store/index.md) keeps prompt sizes from the first sync after an upgrade, and the [web view](store/ui.md) shows them under Insights, Prompts, with hours in your local time.
 - A resumed Claude Code session can repeat a few earlier prompts in its new transcript. On the machine this was built on, that double-counted 5 of 1,389 prompts.
-- Days and hours are UTC.
+- Days and hours here are UTC.

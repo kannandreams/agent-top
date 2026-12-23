@@ -100,14 +100,14 @@ impl Session {
     }
 }
 
-fn text(v: Option<&Value>) -> String {
+pub(crate) fn text(v: Option<&Value>) -> String {
     match v {
         Some(Value::Text(t)) => t.clone(),
         _ => String::new(),
     }
 }
 
-fn int(v: Option<&Value>) -> u64 {
+pub(crate) fn int(v: Option<&Value>) -> u64 {
     match v {
         Some(Value::Integer(i)) => (*i).max(0) as u64,
         Some(Value::Real(f)) => f.max(0.0) as u64,

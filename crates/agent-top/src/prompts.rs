@@ -50,7 +50,7 @@ impl GroupBy {
 }
 
 /// Typed-prompt lengths, in characters, that the length table splits at.
-const LENGTHS: [(u32, &str); 5] =
+pub(crate) const LENGTHS: [(u32, &str); 5] =
     [(50, "under 50"), (200, "50 to 199"), (1_000, "200 to 999"), (5_000, "1,000 to 4,999"), (u32::MAX, "5,000 and over")];
 
 /// One group's prompts.
@@ -102,7 +102,7 @@ impl Group {
 }
 
 /// The value at quantile `q` of a sorted list, nearest rank.
-fn quantile(sorted: &[u32], q: f64) -> Option<u32> {
+pub(crate) fn quantile(sorted: &[u32], q: f64) -> Option<u32> {
     if sorted.is_empty() {
         return None;
     }
@@ -206,7 +206,7 @@ impl PromptReport {
         if !self.by.chronological() {
             rows.sort_by(|a, b| {
                 let all = |g: &Group| g.typed() + g.commands + g.shell;
-                all(b.1).cmp(&all(a.1)).then(a.0.cmp(b.0))
+                b.1.typed().cmp(&a.1.typed()).then(all(b.1).cmp(&all(a.1))).then(a.0.cmp(b.0))
             });
         }
         rows

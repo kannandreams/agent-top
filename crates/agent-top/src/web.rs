@@ -304,6 +304,9 @@ fn api(route: &str, p: &Params, db: &Path) -> Result<Option<Json>> {
         "footprint" => footprint_api(&r, p)?,
         // The Context view of Insights (RFC-113), across sessions.
         "contexts" => crate::insights::context(&r, &f, FILTER_S)?,
+        // The Prompts view: counts and sizes, in the browser's time zone,
+        // which it sends as minutes east of UTC.
+        "prompts" => crate::prompt_insights::prompts(&r, &f, FILTER_S, p.get("tz").parse::<i64>().unwrap_or(0).clamp(-14 * 60, 14 * 60))?,
         "tools" => rows(r.query_with(
             &format!(
                 "WITH ranked AS (

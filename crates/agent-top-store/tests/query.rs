@@ -117,6 +117,8 @@ fn a_version_one_store_is_upgraded_by_sync_not_by_sql() {
         // Make it the file 0.23.0 wrote: schema 1, no views.
         let store = Store::open(&db).unwrap();
         let c = store.connection();
+        c.execute("DROP VIEW prompts_by_day", []).unwrap();
+        c.execute("DROP TABLE prompts", []).unwrap();
         c.execute("DROP VIEW compactions_by_day", []).unwrap();
         for t in ["context_points", "compactions", "compaction_sources"] {
             c.execute(&format!("DROP TABLE {t}"), []).unwrap();
@@ -144,7 +146,7 @@ fn describe_lists_every_table_and_view_with_columns() {
     let dir = TempDir::new();
     let r = Reader::open(&synced(&dir)).unwrap();
     let d = r.describe().unwrap();
-    assert_eq!(d.len(), 16);
+    assert_eq!(d.len(), 18);
     assert!(d.iter().all(|t| !t.columns.is_empty()));
-    assert_eq!(d.iter().filter(|t| t.kind == "table").count(), 8);
+    assert_eq!(d.iter().filter(|t| t.kind == "table").count(), 9);
 }
