@@ -31,6 +31,15 @@
 //!   ones before. The first model item freezes that response's input batch;
 //!   results produced during it wait for the next response.
 //!
+//! * Prompts (checked on 0.149 to 0.158, 2026-12-23, by shape only): newer
+//!   rollouts write no `event_msg` / `user_message`, so a prompt is a
+//!   `response_item` user `message`. Codex sends its own context the same
+//!   way: `input_text` parts opening with a tag (`<environment_context>`,
+//!   `<user_instructions>`) or carrying the AGENTS.md `<INSTRUCTIONS>` block
+//!   are skipped, and what is left, with any `input_image` parts, is one
+//!   typed prompt. A subagent's rollout has none of the person's prompts.
+//!   Only sizes are kept, never the text.
+//!
 //! Codex model prices are not in the static table, so cost is reported as
 //! unpriced tokens.
 //!
@@ -54,11 +63,11 @@
 //! unknown types are ignored. Counts include wrappers and nested calls;
 //! each wrapper's context share is split between its contained children by
 //! output-text bytes (evenly if sizes are unavailable). Only sizes are retained;
-//! no prompts or inputs are inspected. Ambiguous wrappers keep their name.
+//! no tool inputs are inspected. Ambiguous wrappers keep their name.
 
 use super::{
-    AttributeContext, ContextWeights, HarnessAdapter, REFRESH_BUDGET_BYTES, SessionSummary, SessionTracker, SpanRetention,
-    parse_rfc3339_utc,
+    AttributeContext, ContextWeights, HarnessAdapter, PromptKind, PromptStat, REFRESH_BUDGET_BYTES, SessionSummary, SessionTracker,
+    SpanRetention, parse_rfc3339_utc,
 };
 use crate::jsonl::TailReader;
 use crate::model::{Activity, Attribution, ContextOrigin, Harness, ProcNode, SpanKind, SubagentInfo, TokenUsage};
@@ -732,6 +741,11 @@ impl CodexTranscript {
                         if let Some(ts) = ts {
                             self.begin_inference(ts);
                         }
+                        if self.summary.subagent.is_none()
+                            && let Some(p) = payload
+                        {
+                            self.summary.prompts.extend(prompt_stat(p, ts));
+                        }
                     }
                     _ => {}
                 },
@@ -740,6 +754,27 @@ impl CodexTranscript {
             _ => {}
         }
     }
+}
+
+/// The prompt a user `message` item holds, measured, or none when every
+/// part of it is context Codex wrote itself. See the format notes on prompts.
+fn prompt_stat(payload: &Value, at: Option<SystemTime>) -> Option<PromptStat> {
+    let parts = payload.get("content").and_then(Value::as_array)?;
+    let injected = |t: &str| {
+        let t = t.trim_start();
+        t.starts_with('<') || t.starts_with("# AGENTS.md instructions") || t.contains("<INSTRUCTIONS>")
+    };
+    let text: Vec<&str> = parts
+        .iter()
+        .filter(|p| p.get("type").and_then(Value::as_str) == Some("input_text"))
+        .filter_map(|p| p.get("text").and_then(Value::as_str))
+        .filter(|t| !injected(t))
+        .collect();
+    let images = parts.iter().filter(|p| p.get("type").and_then(Value::as_str) == Some("input_image")).count();
+    if text.iter().all(|t| t.trim().is_empty()) && images == 0 {
+        return None;
+    }
+    Some(PromptStat::measure(at, PromptKind::Typed, &text.join("\n"), images))
 }
 
 /// Codex's `rate_limits`: a short window (`primary`) and a long one
@@ -796,6 +831,27 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::time::Duration;
+
+    #[test]
+    fn measures_typed_prompts_and_skips_the_context_codex_injects() {
+        let mut t = CodexTranscript::new("unused.jsonl");
+        t.ingest(r#"{"timestamp":"2026-12-23T09:00:00Z","type":"session_meta","payload":{"id":"s1","cwd":"/tmp/p"}}"#);
+        t.ingest(r#"{"timestamp":"2026-12-23T09:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>cwd</environment_context>"}]}}"#);
+        t.ingest(r##"{"timestamp":"2026-12-23T09:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for /tmp/p\n\n<INSTRUCTIONS>be brief</INSTRUCTIONS>"}]}}""##);
+        t.ingest(r#"{"timestamp":"2026-12-23T09:00:02Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"add a test"},{"type":"input_image","image_url":"data:"}]}}"#);
+        t.ingest(r#"{"timestamp":"2026-12-23T09:00:03Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"rules"}]}}"#);
+        let p = &t.summary.prompts;
+        assert_eq!(p.len(), 1);
+        assert_eq!((p[0].kind, p[0].chars, p[0].words, p[0].images), (PromptKind::Typed, 10, 3, 1));
+        assert_eq!(p[0].at, parse_rfc3339_utc("2026-12-23T09:00:02Z"));
+
+        // A subagent's rollout holds the parent's task, not the person's prompt.
+        let mut sub = CodexTranscript::new("unused.jsonl");
+        sub.ingest(r#"{"timestamp":"2026-12-23T09:00:00Z","type":"session_meta","payload":{"id":"s2","source":{"subagent":{"thread_spawn":{"parent_thread_id":"s1"}}}}}"#);
+        sub.ingest(r#"{"timestamp":"2026-12-23T09:00:02Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"explore the repo"}]}}"#);
+        assert!(sub.summary.subagent.is_some());
+        assert!(sub.summary.prompts.is_empty());
+    }
 
     /// Each response on the timeline carries its `token_count` line's time,
     /// and the window is the one Codex wrote.

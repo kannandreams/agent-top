@@ -65,10 +65,20 @@
 //!   records (Haiku calls, and 4 to 57% more cache reads on 2026-10-01's
 //!   sample), so it is shown beside our figure as `HarnessCost`, never
 //!   reconciled with it.
+//! * Prompts (checked on 2.1.3xx, 2026-12-23, by line shape only): a
+//!   non-meta, non-sidechain `user` line with no `tool_result` block and no
+//!   `isCompactSummary` is either the person's or one Claude Code wrote in
+//!   their place. Its text, a string or `text` blocks beside `image` blocks,
+//!   tells them apart by its opening tag: `<task-notification>` (a
+//!   background task finished), `<local-command-stdout>` and friends,
+//!   `<bash-stdout>` / `<bash-stderr>` and `[Request interrupted` are not
+//!   prompts; `<command-name>` is a slash command and `<bash-input>` a `!`
+//!   shell line. Anything else is typed. Only sizes are kept
+//!   (`SessionSummary::prompts`), never the text.
 
 use super::{
-    AttributeContext, HarnessAdapter, REFRESH_BUDGET_BYTES, RegistryHints, SessionSummary, SessionTracker, SourceStamp, SpanLog,
-    SpanRetention, mcp_server_of, parse_rfc3339_utc,
+    AttributeContext, HarnessAdapter, PromptKind, PromptStat, REFRESH_BUDGET_BYTES, RegistryHints, SessionSummary, SessionTracker,
+    SourceStamp, SpanLog, SpanRetention, mcp_server_of, parse_rfc3339_utc,
 };
 use crate::jsonl::TailReader;
 use crate::model::{
@@ -432,6 +442,10 @@ impl Parser {
                         self.begin_turn(ts, sidechain);
                     }
                     self.begin_inference(ts, sidechain);
+                }
+                let compact_summary = v.get("isCompactSummary").and_then(Value::as_bool).unwrap_or(false);
+                if !sidechain && !compact_summary && !answers_a_tool(&v) {
+                    self.summary.prompts.extend(prompt_stat(&v, ts));
                 }
             }
             // A meta line (a slash command's output, an injected caveat) is
@@ -830,6 +844,67 @@ impl ClaudeTranscript {
     }
 }
 
+/// Whether a `user` line carries a tool result, which makes it the answer
+/// to a call and not something the person sent.
+fn answers_a_tool(v: &Value) -> bool {
+    v.pointer("/message/content")
+        .and_then(Value::as_array)
+        .is_some_and(|c| c.iter().any(|b| b.get("type").and_then(Value::as_str) == Some("tool_result")))
+}
+
+/// The prompt a non-meta `user` line holds, measured, or none when the line
+/// is something Claude Code wrote in the person's place. See the format
+/// notes on prompts.
+fn prompt_stat(v: &Value, at: Option<SystemTime>) -> Option<PromptStat> {
+    let content = v.pointer("/message/content")?;
+    let (text, images) = match content {
+        Value::String(s) => (s.clone(), 0),
+        Value::Array(blocks) => {
+            let text: Vec<&str> = blocks
+                .iter()
+                .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+                .filter_map(|b| b.get("text").and_then(Value::as_str))
+                .collect();
+            let images = blocks.iter().filter(|b| b.get("type").and_then(Value::as_str) == Some("image")).count();
+            (text.join("\n"), images)
+        }
+        _ => return None,
+    };
+    let t = text.trim_start();
+    const NOT_THE_PERSON: [&str; 7] = [
+        "<task-notification",
+        "<local-command-stdout",
+        "<local-command-stderr",
+        "<local-command-caveat",
+        "<bash-stdout",
+        "<bash-stderr",
+        "[Request interrupted",
+    ];
+    if NOT_THE_PERSON.iter().any(|p| t.starts_with(p)) {
+        return None;
+    }
+    if t.starts_with("<command-name>") || t.starts_with("<command-message>") {
+        let name = tag_inner(t, "command-name").unwrap_or("");
+        let args = tag_inner(t, "command-args").unwrap_or("");
+        return Some(PromptStat::measure(at, PromptKind::Command, &format!("{name} {args}"), images));
+    }
+    if let Some(cmd) = tag_inner(t, "bash-input").filter(|_| t.starts_with("<bash-input>")) {
+        return Some(PromptStat::measure(at, PromptKind::Shell, cmd, images));
+    }
+    if t.is_empty() && images == 0 {
+        return None;
+    }
+    Some(PromptStat::measure(at, PromptKind::Typed, &text, images))
+}
+
+/// The text between `<tag>` and `</tag>`, if both are there.
+fn tag_inner<'a>(s: &'a str, tag: &str) -> Option<&'a str> {
+    let open = format!("<{tag}>");
+    let start = s.find(&open)? + open.len();
+    let end = s[start..].find(&format!("</{tag}>"))? + start;
+    Some(&s[start..end])
+}
+
 /// The two fields kept from `agent-<id>.meta.json`. The file also holds the
 /// task description the model wrote for the subagent, which is prompt content
 /// and is dropped by the parse.
@@ -906,6 +981,53 @@ impl SessionTracker for ClaudeTranscript {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn measures_the_persons_prompts_and_skips_what_claude_code_wrote() {
+        let dir = std::env::temp_dir().join(format!("agent-top-claude-prompts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.jsonl");
+        let mut f = std::fs::File::create(&path).unwrap();
+        let user = |content: &str, extra: &str| {
+            format!(
+                r#"{{"type":"user","timestamp":"2026-12-23T09:00:00.000Z","sessionId":"abc","cwd":"/tmp/p"{extra},"message":{{"role":"user","content":{content}}}}}"#
+            )
+        };
+        for line in [
+            user(r#""fix the test""#, ""),
+            user(r#"[{"type":"text","text":"what is this"},{"type":"image","source":{}}]"#, ""),
+            user(
+                r#""<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args>keep tests</command-args>""#,
+                "",
+            ),
+            user(r#""<bash-input>git status</bash-input>""#, ""),
+            user(r#""before <pasted_content id=\"1\">a\nb</pasted_content>""#, ""),
+            // Not the person's.
+            user(r#""<task-notification>done</task-notification>""#, ""),
+            user(r#""<local-command-stdout>ok</local-command-stdout>""#, ""),
+            user(r#""<bash-stdout>clean</bash-stdout><bash-stderr></bash-stderr>""#, ""),
+            user(r#"[{"type":"text","text":"[Request interrupted by user]"}]"#, ""),
+            user(r#""summary of the conversation""#, r#","isCompactSummary":true"#),
+            user(r#""caveat""#, r#","isMeta":true"#),
+            user(r#""a subagent's task""#, r#","isSidechain":true,"agentId":"x""#),
+            user(r#"[{"type":"tool_result","tool_use_id":"t1","content":"out"}]"#, ""),
+        ] {
+            writeln!(f, "{line}").unwrap();
+        }
+        let mut t = ClaudeTranscript::new(&path);
+        t.refresh().unwrap();
+        let p = &t.summary().prompts;
+        let kinds: Vec<_> = p.iter().map(|p| p.kind).collect();
+        use PromptKind::*;
+        assert_eq!(kinds, [Typed, Typed, Command, Shell, Typed]);
+        assert_eq!((p[0].chars, p[0].words, p[0].lines), (12, 3, 1));
+        assert_eq!(p[1].images, 1);
+        assert_eq!(p[2].chars, "/compact keep tests".len() as u32, "the command and its arguments, not the tags");
+        assert_eq!(p[3].chars, 10);
+        assert!(p[4].pasted && !p[0].pasted);
+        assert!(p.iter().all(|p| p.at == parse_rfc3339_utc("2026-12-23T09:00:00.000Z")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn encodes_paths_like_claude_code() {

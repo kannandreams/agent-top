@@ -25,8 +25,10 @@
 //!   output and tool-use prompt tokens as input, so that is how they are
 //!   folded here; the resulting total equals `total`.
 //! * A tool result is recorded as a `user` message whose content parts carry
-//!   `functionResponse`; a human prompt has `text` parts. Only the part keys
-//!   are looked at, never the text.
+//!   `functionResponse`; a human prompt has `text` parts. The text of a
+//!   prompt is measured for `SessionSummary::prompts` and dropped; a
+//!   subagent's file holds no prompt of the person's. Prompt sizes are from
+//!   the recorder's shape and a unit test (no live session on 2026-12-23).
 //! * `toolCalls[]` entries have `id`, `name`, `status` (`success`, `error`,
 //!   `cancelled`, ...) and one `timestamp`, stamped when the call completed.
 //!   The span runs from the `gemini` message that issued the call to that
@@ -57,7 +59,8 @@
 //! working directory and start time, and the row says so.
 
 use super::{
-    AttributeContext, HarnessAdapter, REFRESH_BUDGET_BYTES, SessionSummary, SessionTracker, SpanLog, SpanRetention, parse_rfc3339_utc,
+    AttributeContext, HarnessAdapter, PromptKind, PromptStat, REFRESH_BUDGET_BYTES, SessionSummary, SessionTracker, SpanLog, SpanRetention,
+    parse_rfc3339_utc,
 };
 use crate::jsonl::TailReader;
 use crate::model::{Activity, Attribution, ContextOrigin, CostBreakdown, Harness, ProcNode, SpanKind, SubagentRun, TokenUsage};
@@ -369,6 +372,9 @@ impl Parser {
             return;
         }
         self.summary.activity = Activity::Working;
+        if !self.subagent && !is_tool_result(m) {
+            self.summary.prompts.extend(prompt_stat(m, ts));
+        }
         let Some(ts) = ts else { return };
         if !is_tool_result(m) {
             self.begin_turn(ts);
@@ -507,6 +513,23 @@ impl Parser {
 
 /// A `user` message answering tool calls carries `functionResponse` parts.
 /// Only the keys are inspected.
+/// A prompt's size: its `text` parts and any `inlineData` (an attached
+/// image or file). A string `content` is read as one text part.
+fn prompt_stat(m: &Value, at: Option<SystemTime>) -> Option<PromptStat> {
+    let (text, images) = match m.get("content")? {
+        Value::String(s) => (s.clone(), 0),
+        Value::Array(parts) => {
+            let text: Vec<&str> = parts.iter().filter_map(|p| p.get("text").and_then(Value::as_str)).collect();
+            (text.join("\n"), parts.iter().filter(|p| p.get("inlineData").is_some()).count())
+        }
+        _ => return None,
+    };
+    if text.trim().is_empty() && images == 0 {
+        return None;
+    }
+    Some(PromptStat::measure(at, PromptKind::Typed, &text, images))
+}
+
 fn is_tool_result(m: &Value) -> bool {
     m.get("content").and_then(Value::as_array).is_some_and(|parts| parts.iter().any(|p| p.get("functionResponse").is_some()))
 }
@@ -758,6 +781,29 @@ mod tests {
         assert!((attributed - prompt_cost).abs() < 1e-9, "{attributed} vs {prompt_cost}");
         let at: Vec<_> = t.summary().context.points().iter().map(|p| p.at).collect();
         assert_eq!(at, [parse_rfc3339_utc("2026-09-05T09:00:03.000Z"), parse_rfc3339_utc("2026-09-05T09:00:09.000Z")], "each reply's time");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn measures_prompts_once_and_not_tool_results() {
+        let dir = scratch("prompts");
+        let path = dir.join("session-2026-12-23T09-00-0a1b2c3d.jsonl");
+        let mut f = std::fs::File::create(&path).unwrap();
+        writeln!(f, "{META}").unwrap();
+        let prompt = r#"{"id":"u1","timestamp":"2026-12-23T09:00:00.000Z","type":"user","content":[{"text":"read the logs"},{"inlineData":{"mimeType":"image/png"}}]}"#;
+        writeln!(f, "{prompt}").unwrap();
+        // Re-appended in full by the recorder: the same prompt, once.
+        writeln!(f, "{prompt}").unwrap();
+        writeln!(
+            f,
+            r#"{{"id":"u2","timestamp":"2026-12-23T09:00:05.000Z","type":"user","content":[{{"functionResponse":{{"id":"c1"}}}}]}}"#
+        )
+        .unwrap();
+        let mut t = GeminiTranscript::new(&path).with_prices(pricing::builtin_table());
+        t.refresh().unwrap();
+        let p = &t.summary().prompts;
+        assert_eq!(p.len(), 1);
+        assert_eq!((p[0].chars, p[0].words, p[0].images), (13, 3, 1));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

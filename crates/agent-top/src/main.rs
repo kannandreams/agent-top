@@ -6,6 +6,7 @@ mod format;
 mod insights;
 mod listen;
 mod pane;
+mod prompts;
 mod report;
 mod sql;
 mod theme;
@@ -145,6 +146,22 @@ enum Command {
         #[arg(long)]
         energy: bool,
     },
+    /// How many prompts you sent, by project, harness, day or hour, and how
+    /// long they were. Reads the Claude Code, Codex and Gemini CLI
+    /// transcripts on disk. A prompt's text is measured, never kept or shown.
+    Prompts {
+        /// How far back to look: `all`, a duration like `7d` / `12h` / `2w`,
+        /// or a date `YYYY-MM-DD`.
+        #[arg(long, default_value = "30d", value_name = "WHEN")]
+        since: String,
+        /// What to group the rows by. A project is the last folder of the
+        /// session's working directory.
+        #[arg(long, value_enum, default_value_t = prompts::GroupBy::Project)]
+        by: prompts::GroupBy,
+        /// Print the result as JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
     /// Keep what the transcripts say in a local SQLite file, so the numbers
     /// outlive a harness deleting its history. Reads every transcript that
     /// changed since the last sync; writes only the store file.
@@ -233,6 +250,7 @@ impl Command {
             Command::Mcp => Some(app::Panel::Mcp),
             Command::Trace { .. }
             | Command::Report { .. }
+            | Command::Prompts { .. }
             | Command::Sync { .. }
             | Command::Sql { .. }
             | Command::Serve { .. }
@@ -384,6 +402,15 @@ fn main() -> Result<()> {
     }
     if let Some(Command::Trace { session, format, output, endpoint }) = &cli.command {
         return export_trace(session, *format, output.as_deref(), endpoint.as_deref());
+    }
+    if let Some(Command::Prompts { since, by, json }) = &cli.command {
+        let report = prompts::build(report::parse_since(since)?, *by);
+        if *json {
+            println!("{}", serde_json::to_string_pretty(&report.to_json())?);
+        } else {
+            print!("{}", report.to_plain());
+        }
+        return Ok(());
     }
     if let Some(Command::Report { since, by, json, db, no_store, energy }) = &cli.command {
         for w in &agent_top_core::pricing::table().warnings {

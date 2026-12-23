@@ -165,6 +165,7 @@ extra:
     context-timeline.md: Prompt size, compactions and what filled them
     trace.md: Tool calls as a Chrome or OTLP trace
     replay.md: Save the screen as JSON, open it anywhere
+    prompts.md: Prompt counts and lengths by project, harness, day or hour
     report.md: Cost and tokens by harness, model, project or day
     prices.md: The price table and how to override it
     accounting.md: Where each number comes from
@@ -237,6 +238,7 @@ nav:
       - Reading the context timeline: context-timeline.md
       - Tool trace and export: trace.md
       - Snapshots and replay: replay.md
+      - Prompts: prompts.md
   - Cost:
       - Cost report: report.md
       - Prices: prices.md
