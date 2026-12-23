@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The schema this build writes, kept in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 9;
 
 /// Recorded on every synced source, so a newer agent-top re-reads what an
 /// older one stored and a parser or price fix reaches the stored rows.
@@ -279,6 +279,36 @@ ALTER TABLE sessions ADD COLUMN context_now INTEGER;
 UPDATE sources SET synced_by_version = '';
 ";
 
+/// Each prompt the person sent: its time, kind and size, never its text.
+/// `kind` is `typed`, `command` (a slash command) or `shell` (a `!` line);
+/// `pasted` marks pasted text the harness tagged. Emptying
+/// `synced_by_version` fills it at the next sync for every transcript still
+/// on disk.
+const SCHEMA_V9: &str = "
+CREATE TABLE prompts (
+    harness     TEXT NOT NULL,
+    session_id  TEXT NOT NULL,
+    seq         INTEGER NOT NULL,
+    at          INTEGER,
+    kind        TEXT NOT NULL,
+    chars       INTEGER NOT NULL,
+    words       INTEGER NOT NULL,
+    lines       INTEGER NOT NULL,
+    images      INTEGER NOT NULL,
+    pasted      INTEGER NOT NULL,
+    PRIMARY KEY (harness, session_id, seq)
+);
+
+CREATE VIEW prompts_by_day AS
+    SELECT date(at / 1000, 'unixepoch') AS day,
+           sum(kind = 'typed') AS prompts, sum(kind = 'command') AS commands, sum(kind = 'shell') AS shell,
+           count(DISTINCT harness || ' ' || session_id) AS sessions,
+           CAST(round(avg(CASE WHEN kind = 'typed' THEN chars END)) AS INTEGER) AS avg_chars
+    FROM prompts WHERE at IS NOT NULL GROUP BY day;
+
+UPDATE sources SET synced_by_version = '';
+";
+
 /// Where the store lives when `--db` is not given: `AGENT_TOP_DB`, else
 /// `$XDG_DATA_HOME/agent-top/agent-top.db`, else
 /// `~/.local/share/agent-top/agent-top.db`, on every platform.
@@ -365,9 +395,17 @@ impl Store {
                 self.path.display()
             );
         }
-        for (version, sql) in
-            [(1, SCHEMA_V1), (2, SCHEMA_V2), (3, SCHEMA_V3), (4, SCHEMA_V4), (5, SCHEMA_V5), (6, SCHEMA_V6), (7, SCHEMA_V7), (8, SCHEMA_V8)]
-        {
+        for (version, sql) in [
+            (1, SCHEMA_V1),
+            (2, SCHEMA_V2),
+            (3, SCHEMA_V3),
+            (4, SCHEMA_V4),
+            (5, SCHEMA_V5),
+            (6, SCHEMA_V6),
+            (7, SCHEMA_V7),
+            (8, SCHEMA_V8),
+            (9, SCHEMA_V9),
+        ] {
             if v < version {
                 let tx = self.conn.transaction()?;
                 tx.execute_batch(sql)?;
@@ -547,7 +585,7 @@ fn replace_session(
     s: &SessionSummary,
     now: i64,
 ) -> Result<()> {
-    for table in ["sessions", "spans", "mcp_calls", "subagents", "context_points", "compactions", "compaction_sources"] {
+    for table in ["sessions", "spans", "mcp_calls", "subagents", "context_points", "compactions", "compaction_sources", "prompts"] {
         tx.execute(&format!("DELETE FROM {table} WHERE harness = ?1 AND session_id = ?2"), params![harness, id])?;
     }
     let u = &s.usage;
@@ -698,6 +736,26 @@ fn replace_session(
                 ])?;
             }
         }
+    }
+
+    // Sizes only: a prompt's text never reaches the summary.
+    let mut insert = tx.prepare(
+        "INSERT INTO prompts (harness, session_id, seq, at, kind, chars, words, lines, images, pasted)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+    )?;
+    for (i, p) in s.prompts.iter().enumerate() {
+        insert.execute(params![
+            harness,
+            id,
+            i as i64,
+            p.at.map(ms),
+            p.kind.label(),
+            p.chars as i64,
+            p.words as i64,
+            p.lines as i64,
+            p.images as i64,
+            p.pasted
+        ])?;
     }
 
     let mut insert =

@@ -9,7 +9,8 @@ It also writes the hosted demo, docs/demo/ (the page plus one JSON file per
 API request, answered by docs/demo/demo.js), and two recordings that need
 ffmpeg: docs/ui-demo.gif, a walk through the page, and docs/context-demo.mp4,
 a walk through the context timeline. `ui-demo.py context` records only the
-second; `ui-demo.py home` takes only the home page's dark panels (home-*.png).
+second; `ui-demo.py home` takes only the home page's dark panels (home-*.png);
+`ui-demo.py prompts` takes only ui-prompts.png and writes the demo export.
 
     cargo build --release
     uv run --with playwright python docs/ui-demo.py
@@ -141,6 +142,7 @@ def seed(db):
             con.executemany("INSERT INTO mcp_calls VALUES (?, ?, ?, ?, ?, ?)",
                             [(harness, sid, k, v[0], v[1], v[2]) for k, v in mcp.items()])
             seed_context(con, harness, sid, main_steps(spans, lambda s: s[1], lambda s: s[2], lambda s: s[3]))
+            seed_prompts(con, harness, sid, [s[3] for s in spans if s[1] == "turn"])
             con.execute("INSERT INTO sources VALUES (?, ?, ?, 0, 0, ?, 'demo')", (f"/home/dev/.{harness}/{sid}.jsonl", harness, sid, now))
     # One agent built with an SDK, received as OpenTelemetry spans.
     for d in (12, 6, 1):
@@ -206,6 +208,28 @@ RUN_GRAPHS = [
 RESULT_TOKENS = {"Read": 7000, "read": 6000, "Bash": 3000, "bash": 2500, "exec_command": 2800, "Grep": 1500, "grep": 1400,
                  "WebFetch": 9000, "web_search": 6000, "Edit": 600, "edit": 500, "Write": 400, "apply_patch": 700,
                  "mcp__github__get_issue": 4000, "mcp__docs__search": 6000}
+
+
+def seed_prompts(con, harness, sid, turn_starts):
+    """One prompt per turn, sized like real ones: mostly short, a long tail of
+    pastes. Only sizes, as the real table holds. Its own random stream, so the
+    rest of the demo is the same with or without it."""
+    if harness == "opencode":
+        return  # OpenCode prompts are not recorded yet.
+    rnd = random.Random(sid)
+    rows = []
+    for seq, at in enumerate(turn_starts):
+        kind = rnd.choices(["typed", "command", "shell"], weights=[90, 6, 4])[0]
+        if kind == "typed":
+            pasted = rnd.random() < 0.05
+            chars = int(rnd.lognormvariate(4.3, 1.0) * (12 if pasted else 1)) + 3
+            images = int(rnd.random() < 0.04)
+        else:
+            pasted, images = False, 0
+            chars = rnd.randint(6, 30)
+        words = max(1, chars // 6)
+        rows.append((harness, sid, seq, at, kind, chars, words, 1 + chars // 400, images, int(pasted)))
+    con.executemany("INSERT INTO prompts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
 
 
 def seed_context(con, harness, sid, steps, limit=None, agent=""):
@@ -314,6 +338,8 @@ def seed_run_graph(con, rnd, now, g):
           seq[id(sp["parent"])] if sp["parent"] else None, sp["agent"]) for i, sp in enumerate(spans)],
     )
     con.executemany("INSERT INTO subagents VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", runs)
+    # The main agent's turns only: a subagent's task is not the person's prompt.
+    seed_prompts(con, harness, sid, [sp["at"] for sp in spans if sp["kind"] == "turn" and sp["agent"] is None])
     seed_context(con, harness, sid, main_steps(spans, lambda s: s["kind"], lambda s: s["name"], lambda s: s["at"], lambda s: s["agent"]),
                  limit=90_000 if sid == RUN_GRAPH_ID else None)
     for r in runs:
@@ -368,6 +394,7 @@ def shoot(port):
                 page.wait_for_timeout(300)
                 page.mouse.move(0, 0)
                 page.screenshot(path=str(OUT / "ui-insights-context.png"), full_page=True)
+                shoot_prompts(page)
                 page.click("#tab-sessions")
                 page.wait_for_selector("#sessions table")
                 # The detail opens in a side panel that scrolls on its own, so
@@ -391,6 +418,28 @@ def shoot(port):
                 page.locator("#detail-body .ctx").screenshot(path=str(OUT / "ui-context.png"))
             page.close()
         browser.close()
+
+
+def shoot_prompts(page):
+    page.click("#insights-view button[data-view='prompts']")
+    page.wait_for_selector("#prompts .heat")
+    page.wait_for_timeout(300)
+    page.mouse.move(0, 0)
+    page.screenshot(path=str(OUT / "ui-prompts.png"), full_page=True)
+
+
+def only_prompts(port):
+    """`ui-demo.py prompts`: the Prompts view's image and the demo export, no recordings."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 1180}, device_scale_factor=2, color_scheme="light")
+        page.goto(f"http://127.0.0.1:{port}/#insights/cost/model")
+        page.wait_for_selector("#report table")
+        shoot_prompts(page)
+        browser.close()
+    export(port)
 
 
 DEMO = ROOT / "docs/demo"
@@ -466,7 +515,7 @@ def export(port):
     for days in (7, 30, 90, 0):
         for harness in [""] + [h["harness"] for h in meta["harnesses"]]:
             since = now - days * DAY_MS if days else 0
-            for path in ("overview", "tools", "mcp", "sessions", "footprint", "contexts"):
+            for path in ("overview", "tools", "mcp", "sessions", "footprint", "contexts", "prompts"):
                 put(f"{path}-{days}-{key(harness)}", get(path, since=since, harness=harness))
             for by in ("harness", "model", "project", "day"):
                 put(f"report-{days}-{key(harness)}-{by}", get("report", since=since, harness=harness, by=by))
@@ -817,6 +866,7 @@ def record_terminal(work):
 def main():
     only_context = sys.argv[1:] == ["context"]
     only_home = sys.argv[1:] == ["home"]
+    only_prompts_view = sys.argv[1:] == ["prompts"]
     if not Path(BIN).exists():
         sys.exit(f"{BIN} not found; run `cargo build --release` first or set AGENT_TOP_BIN")
     shutil.rmtree(DB_DIR, ignore_errors=True)
@@ -844,6 +894,9 @@ def main():
             return
         if only_home:
             shoot_home(port)
+            return
+        if only_prompts_view:
+            only_prompts(port)
             return
         shoot(port)
         shoot_home(port)

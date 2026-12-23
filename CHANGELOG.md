@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- `agent-top ui` Insights gains a Prompts view: prompts by project, length, day and weekday hour in your time zone, from a new `prompts` table in the local store that keeps sizes, never text. ([#134](https://github.com/kannandreams/agent-top/pull/134))
+
 ## [0.33.0] - 2026-12-23
 
 ### Highlights

@@ -27,7 +27,8 @@
       case "mcp":
       case "sessions":
       case "footprint":
-      case "contexts": {
+      case "contexts":
+      case "prompts": {
         const since = Number(p.get("since") || 0);
         const range = since ? Math.round((Date.now() - since) / DAY) : 0;
         file = `${m[1]}-${range}-${key(p.get("harness"))}`;

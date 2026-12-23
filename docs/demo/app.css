@@ -441,3 +441,17 @@ td.est { white-space: nowrap; color: var(--ink); }
 @media (max-width: 1100px) { .fp-compare.fp-intensity { grid-template-columns: repeat(2, minmax(0, 1fr)); } .fp-intensity .fp-cmp { padding-left: 0; border-left: 0; } }
 .fp-delta.up { color: var(--critical); }
 .fp-delta.down { color: var(--ok); }
+
+/* Prompts: weekday by hour, one hue in five steps of the busiest cell. */
+.heat-wrap { overflow-x: auto; }
+.heat { display: grid; grid-template-columns: 36px repeat(24, minmax(14px, 1fr)); gap: 2px; min-width: 480px; align-items: center; }
+.heat-h, .heat-d { font: 11px var(--mono); color: var(--muted); }
+.heat-h { text-align: left; }
+.heat-c { display: block; aspect-ratio: 1.6; background: var(--rail); }
+.heat-c.l1 { background: color-mix(in srgb, var(--accent) 25%, var(--rail)); }
+.heat-c.l2 { background: color-mix(in srgb, var(--accent) 50%, var(--rail)); }
+.heat-c.l3 { background: color-mix(in srgb, var(--accent) 75%, var(--rail)); }
+.heat-c.l4 { background: var(--accent); }
+.heat .heat-c:hover, .heat .heat-c:focus { outline: 2px solid var(--ink); outline-offset: -1px; }
+.heat-key { align-items: center; gap: 4px; }
+.heat-key .heat-c { width: 14px; aspect-ratio: 1; }

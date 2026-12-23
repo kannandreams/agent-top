@@ -10,11 +10,12 @@ const HARNESS_SLOTS = ["claude", "codex", "opencode", "gemini", "kodelet", "otel
 // tab: the tab shown; view: the Insights view; by and sort: the Cost view's
 // grouping and order.
 const TABS = ["overview", "insights", "sessions", "tools"];
-const VIEWS = { cost: "Cost", footprint: "Footprint", context: "Context" };
+const VIEWS = { cost: "Cost", footprint: "Footprint", context: "Context", prompts: "Prompts" };
 const VIEW_NOTES = {
   cost: "Tokens and list-price cost, grouped.",
   footprint: "Estimated CO2e, energy and water, with the method behind each figure.",
   context: "How large the agents' context grows, what fills it and what re-reading it costs.",
+  prompts: "How many prompts you sent, where and when, and how long they were. Sizes only, never the text.",
 };
 const state = { range: "30", harness: "", project: "", open: null, tab: "overview", view: "cost", by: "harness", sort: null, share: "model", ctxBy: "model" };
 
@@ -1516,6 +1517,158 @@ function setBy(by) {
 
 // Each tab fetches only what it draws, and draws while visible, so charts
 // measure their real width.
+// ---- insights: prompts ---------------------------------------------------------
+
+// The Prompts view: counts and sizes of the prompts the person sent, from the
+// store's prompts table. Text is never stored, so none can be shown. Lengths
+// are characters of typed prompts; slash commands and shell lines are counted
+// apart. Days and hours are in the time zone the server was asked for.
+
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const chars = (n) => (n == null ? "-" : compact(n));
+const count = (n) => (n ? Number(n).toLocaleString("en-US") : "-");
+
+function promptInsights(d) {
+  const box = document.getElementById("prompts");
+  const t = d.totals;
+  if (!t.prompts && !t.commands && !t.shell) {
+    const counted = d.coverage.reduce((a, h) => a + h.sessions, 0);
+    box.replaceChildren(el("section", { class: "card" }, el("h2", { text: counted ? "No prompts recorded" : "No sessions in this range" }),
+      el("p", { class: "foot-note", text: counted
+        ? "No session in this range has prompt sizes in the store. Claude Code, Codex and Gemini CLI record them, and the next agent-top sync stores them; OpenCode and Kodelet do not yet."
+        : "Run agent-top sync to fill the store." })));
+    return;
+  }
+  // The server shifts days and hours by the offset it was given; the demo's
+  // files were made at UTC.
+  const tz = d.tz === -new Date().getTimezoneOffset() ? "your local time" : "UTC";
+  box.replaceChildren(promptHeadline(d), el("div", { class: "grid2" }, promptProjects(d), promptLengths(d)), promptDays(d, tz), promptHours(d, tz), promptTable(d));
+}
+
+function promptHeadline(d) {
+  const t = d.totals;
+  const missing = d.coverage.filter((h) => h.with_prompts < h.sessions);
+  const covered = d.coverage.reduce((a, h) => a + h.with_prompts, 0), all = d.coverage.reduce((a, h) => a + h.sessions, 0) || 1;
+  const hero = el("div", { class: "kpi hero" },
+    el("div", { class: "label", text: "Prompts sent" }),
+    el("div", { class: "value", text: count(t.prompts) }),
+    el("div", { class: "sub", text: `typed, in ${plural(t.sessions, "session")} over ${plural(t.active_days, "day")}; ${compact(t.words)} words` }),
+    el("div", { class: "fp-change", text: `${(t.prompts / Math.max(1, t.active_days)).toFixed(1)} a day you prompted, ${(t.prompts / Math.max(1, t.sessions)).toFixed(1)} a session` }));
+  return el("section", { class: "kpis fp-kpis", "aria-label": "Prompt totals" }, hero,
+    kpiTile("Median length", `${chars(t.median)} chars`, `average ${chars(t.mean)}; 90% are ${chars(t.p90)} or shorter; longest ${chars(t.max)}`),
+    kpiTile("Commands and shell", count(t.commands + t.shell), `${count(t.commands)} slash commands, ${count(t.shell)} shell lines, not in the prompt count`),
+    kpiTile("Pasted and images", count(t.pasted + t.images), `${plural(t.pasted, "prompt")} with pasted text, ${plural(t.images, "image")} attached`),
+    kpiTile("Recorded", shareText(covered, all), `${covered} of ${plural(all, "session")} have prompt sizes` +
+      (missing.length ? `; none for ${missing.map((h) => `${h.harness} ${h.sessions - h.with_prompts}`).join(", ")}` : ""),
+      meter(covered / all, 24), covered < all ? "warn" : ""));
+}
+
+// One horizontal bar per row, a single series, so one colour and no legend.
+function promptBars(rows, name, value, tipRows) {
+  const max = Math.max(...rows.map(value), 1);
+  return el("div", { class: "bars" }, ...rows.map((r) => {
+    const fill = el("div", { class: "fill" }); fill.style.width = value(r) ? Math.max(0.5, (value(r) / max) * 100) + "%" : "0";
+    if (!value(r)) fill.style.minWidth = "0";
+    const row = el("div", { class: "row" }, el("div", { class: "name", text: name(r), title: name(r) }),
+      el("div", { class: "track" }, el("div", { class: "lane" }, fill), el("span", { class: "val", text: count(value(r)) })));
+    hover(row, ...tipRows(r));
+    return row;
+  }));
+}
+
+function promptProjects(d) {
+  const top = d.by_project.slice(0, 10), rest = d.by_project.length - top.length;
+  return el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", { text: "Prompts by project" })),
+    promptBars(top, (r) => r.project, (r) => r.prompts, (r) => [plural(r.prompts, "prompt"), [
+      [null, r.project], [null, `median ${chars(r.median)} chars, longest ${chars(r.max)}`],
+      [null, `${plural(r.sessions, "session")}; ${r.commands} commands, ${r.shell} shell lines`]]]),
+    el("p", { class: "foot-note", text: "A project is the last folder of the session's working directory." + (rest > 0 ? ` ${plural(rest, "more project")} in the table below.` : "") }));
+}
+
+function promptLengths(d) {
+  const all = d.lengths.reduce((a, l) => a + l.prompts, 0) || 1;
+  return el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", { text: "Prompt length" }), el("span", { class: "note", text: "characters" })),
+    promptBars(d.lengths, (l) => l.label, (l) => l.prompts, (l) => [plural(l.prompts, "prompt"), [[null, `${l.label} characters`], [null, `${shareText(l.prompts, all)} of typed prompts`]]]),
+    el("p", { class: "foot-note", text: "Typed prompts only. Pasted text counts towards the length." }));
+}
+
+// Typed prompts per day, one series. Commands and shell lines are in the tooltip.
+function promptDays(d, tz) {
+  const card = el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", { text: "Prompts by day" }), el("span", { class: "note", text: tz })));
+  const pts = d.by_day;
+  const days = Number(state.range);
+  const today = Date.parse(new Date(Date.now() + d.tz * 60000).toISOString().slice(0, 10) + "T00:00:00Z");
+  const first = days ? today - (days - 1) * DAY : Date.parse(pts[0].day + "T00:00:00Z");
+  const by = new Map(pts.map((r) => [r.day, r]));
+  const all = []; for (let t = first; t <= today; t += DAY) all.push(new Date(t).toISOString().slice(0, 10));
+  const maxV = Math.max(...pts.map((r) => r.prompts), 1);
+  const stepV = Math.max(1, niceStep(maxV)), ticks = Math.max(1, Math.ceil(maxV / stepV)), max = stepV * ticks;
+  const W = Math.max(320, document.getElementById("main").clientWidth - 80 || 800), H = 200, Lp = 40, R = 8, T = 10, B = 28;
+  const band = (W - Lp - R) / all.length, bw = Math.max(2, Math.min(18, band - 4));
+  const y = (v) => T + (H - T - B) * (1 - v / max);
+  const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Typed prompts by day" });
+  const grid = svg("g", { class: "grid" }), axis = svg("g", { class: "axis" });
+  for (let i = 0; i <= ticks; i++) {
+    const v = stepV * i;
+    if (i > 0) grid.append(svg("line", { x1: Lp, x2: W - R, y1: y(v), y2: y(v) }));
+    const tx = svg("text", { x: Lp - 8, y: y(v) + 4, "text-anchor": "end" }); tx.textContent = String(v); axis.append(tx);
+  }
+  const step = Math.ceil(all.length / Math.max(1, Math.floor((W - Lp - R) / 72)));
+  all.forEach((dd, i) => { if (i % step) return; const tx = svg("text", { x: Lp + band * i + band / 2, y: H - 8, "text-anchor": "middle" }); tx.textContent = dd.slice(5); axis.append(tx); });
+  root.append(grid, axis);
+  all.forEach((dd, i) => {
+    const r = by.get(dd); if (!r) return;
+    const g = svg("g", { class: "fp-day" });
+    if (r.prompts) g.append(svg("rect", { class: "fp-bar", x: Lp + band * i + (band - bw) / 2, y: y(r.prompts), width: bw, height: Math.max(1, y(0) - y(r.prompts)) }));
+    g.append(svg("rect", { x: Lp + band * i, y: T, width: band, height: H - T - B, fill: "transparent" }));
+    hover(g, plural(r.prompts, "prompt"), [[null, dd], [null, `${r.commands} slash commands, ${r.shell} shell lines`]]);
+    root.append(g);
+  });
+  root.append(svg("line", { class: "base", x1: Lp, x2: W - R, y1: y(0), y2: y(0) }));
+  card.append(el("div", { class: "chart" }, root));
+  return card;
+}
+
+// Weekday by hour: one hue, light to dark, in five steps of the busiest cell.
+function promptHours(d, tz) {
+  const max = Math.max(...d.heatmap.flat(), 1);
+  const level = (n) => (n ? Math.min(4, Math.ceil((n / max) * 4)) : 0);
+  const grid = el("div", { class: "heat", role: "img", "aria-label": `Prompts by weekday and hour, ${tz}` });
+  grid.append(el("span"), ...Array.from({ length: 24 }, (_, h) => el("span", { class: "heat-h", text: h % 3 ? "" : String(h).padStart(2, "0") })));
+  d.heatmap.forEach((hours, w) => {
+    grid.append(el("span", { class: "heat-d", text: WEEKDAYS[w] }));
+    hours.forEach((n, h) => {
+      const c = el("i", { class: "heat-c l" + level(n) });
+      hover(c, plural(n, "prompt"), [[null, `${WEEKDAYS[w]} ${String(h).padStart(2, "0")}:00 to ${String(h + 1).padStart(2, "0")}:00`]]);
+      grid.append(c);
+    });
+  });
+  const key = el("div", { class: "legend heat-key" }, el("span", { text: "fewer" }), ...[0, 1, 2, 3, 4].map((l) => el("i", { class: "heat-c l" + l })), el("span", { text: "more" }));
+  return el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", { text: "When you prompt" }), el("span", { class: "note", text: tz }), key),
+    el("div", { class: "heat-wrap" }, grid),
+    el("p", { class: "foot-note", text: "Typed prompts, slash commands and shell lines, by the weekday and hour they were sent." }));
+}
+
+function promptTable(d) {
+  const cols = [
+    { key: "project", label: "Project", cls: "mono" },
+    { key: "prompts", label: "Prompts", num: true, render: (r) => count(r.prompts) },
+    { key: "sessions", label: "Sessions", num: true },
+    { key: "mean", label: "Average", num: true, render: (r) => chars(r.mean) },
+    { key: "median", label: "Median", num: true, render: (r) => chars(r.median) },
+    { key: "p90", label: "P90", num: true, render: (r) => chars(r.p90) },
+    { key: "max", label: "Longest", num: true, render: (r) => chars(r.max) },
+    { key: "words", label: "Words", num: true, render: (r) => compact(r.words) },
+    { key: "commands", label: "Commands", num: true, render: (r) => count(r.commands) },
+    { key: "shell", label: "Shell", num: true, render: (r) => count(r.shell) },
+    { key: "pasted", label: "Pasted", num: true, render: (r) => count(r.pasted) },
+    { key: "images", label: "Images", num: true, render: (r) => count(r.images) },
+  ];
+  return el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", { text: "By project" }), el("span", { class: "note", text: "lengths in characters" })),
+    table(cols, d.by_project),
+    el("p", { class: "foot-note", text: "The same figures agent-top prompts prints. Prompts counts typed prompts; commands and shell lines are counted apart." }));
+}
+
 const LOADERS = {
   overview: async (p) => {
     const ov = await api("overview", p);
@@ -1527,6 +1680,7 @@ const LOADERS = {
   insights: async (p) => {
     if (state.view === "footprint") footprint(await api("footprint", p));
     else if (state.view === "context") contextInsights(await api("contexts", p));
+    else if (state.view === "prompts") promptInsights(await api("prompts", { ...p, tz: -new Date().getTimezoneOffset() }));
     else report(await api("report", { ...p, by: state.by }));
   },
   sessions: async (p) => sessions(await api("sessions", p)),
