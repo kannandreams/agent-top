@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- `agent-top prompts` counts the prompts you sent to Claude Code, Codex and Gemini CLI, by project, harness, day or hour, with their lengths, slash commands, shell lines, pastes and images; `--json` too. ([#132](https://github.com/kannandreams/agent-top/pull/132))
+
 ## [0.32.3] - 2026-12-19
 
 ### Changed

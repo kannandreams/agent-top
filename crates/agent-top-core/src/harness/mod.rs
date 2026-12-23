@@ -102,6 +102,61 @@ pub struct SessionSummary {
     pub context_window: Option<u64>,
     /// See `Agent::context_now`.
     pub context_now: Option<u64>,
+    /// Each prompt the person sent in this session, oldest first: its size
+    /// and kind, never its text. A subagent's task is not a prompt.
+    pub prompts: Vec<PromptStat>,
+}
+
+/// What a person sent the agent, as one prompt: a typed message, a slash
+/// command, or a shell line run through the agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PromptKind {
+    Typed,
+    Command,
+    Shell,
+}
+
+impl PromptKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            PromptKind::Typed => "typed",
+            PromptKind::Command => "command",
+            PromptKind::Shell => "shell",
+        }
+    }
+}
+
+/// The size of one prompt. The text is read to measure it and then dropped:
+/// nothing here can bring it back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PromptStat {
+    pub at: Option<SystemTime>,
+    pub kind: PromptKind,
+    /// Unicode characters, so a prompt in any script counts the same way.
+    pub chars: u32,
+    /// Runs of non-whitespace.
+    pub words: u32,
+    pub lines: u32,
+    /// Images attached to the prompt.
+    pub images: u32,
+    /// Whether the prompt holds pasted text the harness marked as pasted.
+    pub pasted: bool,
+}
+
+impl PromptStat {
+    pub fn measure(at: Option<SystemTime>, kind: PromptKind, text: &str, images: usize) -> PromptStat {
+        let text = text.trim();
+        let clamp = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        PromptStat {
+            at,
+            kind,
+            chars: clamp(text.chars().count()),
+            words: clamp(text.split_whitespace().count()),
+            lines: if text.is_empty() { 0 } else { clamp(text.lines().count()) },
+            images: clamp(images),
+            pasted: text.contains("<pasted_content"),
+        }
+    }
 }
 
 /// What a transcript says about one MCP server: how often it was called,

@@ -726,7 +726,7 @@ fn truncate(s: &str, n: usize) -> String {
     crate::format::truncate(s, n)
 }
 
-fn format_date(t: SystemTime) -> String {
+pub(crate) fn format_date(t: SystemTime) -> String {
     if t == UNIX_EPOCH {
         return "the beginning".into();
     }
@@ -743,7 +743,7 @@ pub fn timestamp_utc(t: SystemTime) -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", s / 3600, s % 3600 / 60, s % 60)
 }
 
-fn date_utc(t: SystemTime) -> (i64, u32, u32) {
+pub(crate) fn date_utc(t: SystemTime) -> (i64, u32, u32) {
     let secs = t.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     civil_from_days((secs / 86_400) as i64)
 }
