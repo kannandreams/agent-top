@@ -4,8 +4,16 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-23
+
+### Highlights
+`agent-top ui` has a Prompts view under Insights: how many prompts you sent in each project, how long they were, and on which days and at which hours you prompt, in your own time zone. The local store keeps each prompt's size, never its text.
+
 ### Added
 - `agent-top ui` Insights gains a Prompts view: prompts by project, length, day and weekday hour in your time zone, from a new `prompts` table in the local store that keeps sizes, never text. ([#134](https://github.com/kannandreams/agent-top/pull/134))
+
+### Changed
+- The local store moves to schema 9. The first `agent-top sync` after upgrading re-reads every transcript still on disk to add prompt sizes, and older versions of agent-top cannot open the upgraded file. ([#134](https://github.com/kannandreams/agent-top/pull/134))
 
 ## [0.33.0] - 2026-12-23
 
