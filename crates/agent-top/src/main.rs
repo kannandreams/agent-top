@@ -8,6 +8,7 @@ mod listen;
 mod pane;
 mod prompt_insights;
 mod prompts;
+mod recap;
 mod report;
 mod sql;
 mod theme;
@@ -147,6 +148,24 @@ enum Command {
         #[arg(long)]
         energy: bool,
     },
+    /// Play an animated year in review from available local sessions.
+    Recap {
+        /// Calendar year in UTC (defaults to this year).
+        #[arg(value_parser = clap::value_parser!(u16).range(1970..=9999))]
+        year: Option<u16>,
+        /// Print a static summary. Automatic when piped.
+        #[arg(long)]
+        plain: bool,
+        /// Preview with invented sessions without reading local history.
+        #[arg(long, conflicts_with_all = ["db", "no_store"])]
+        demo: bool,
+        /// The local store to read, as for report.
+        #[arg(long, value_name = "FILE", conflicts_with = "no_store")]
+        db: Option<PathBuf>,
+        /// Use only the transcripts still on disk.
+        #[arg(long)]
+        no_store: bool,
+    },
     /// How many prompts you sent, by project, harness, day or hour, and how
     /// long they were. Reads the Claude Code, Codex and Gemini CLI
     /// transcripts on disk. A prompt's text is measured, never kept or shown.
@@ -251,6 +270,7 @@ impl Command {
             Command::Mcp => Some(app::Panel::Mcp),
             Command::Trace { .. }
             | Command::Report { .. }
+            | Command::Recap { .. }
             | Command::Prompts { .. }
             | Command::Sync { .. }
             | Command::Sql { .. }
@@ -304,6 +324,23 @@ fn store_path(db: Option<&std::path::Path>) -> Result<PathBuf> {
         Some(p) => Ok(p.to_path_buf()),
         None => agent_top_store::default_path().context("no store path: set HOME, XDG_DATA_HOME or AGENT_TOP_DB, or pass --db"),
     }
+}
+
+fn history_store(db: Option<&std::path::Path>, no_store: bool) -> Result<report::HistoryStore> {
+    // A store that exists but cannot be read is reported, and the report
+    // falls back to the transcripts rather than failing.
+    let path = if no_store { None } else { Some(store_path(db)?) };
+    let reader = match path.as_deref().filter(|p| p.exists()) {
+        Some(p) => match agent_top_store::Reader::open(p).and_then(|r| r.sessions()) {
+            Ok(rows) => Some((p.to_path_buf(), rows)),
+            Err(e) => {
+                eprintln!("agent-top: not reading the local store: {e:#}");
+                None
+            }
+        },
+        None => None,
+    };
+    Ok(reader)
 }
 
 /// `agent-top sync`: fill the store and say what changed.
@@ -413,25 +450,18 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
+    if let Some(Command::Recap { year, plain, demo, db, no_store }) = &cli.command {
+        let year = year.unwrap_or_else(|| report::date_utc(std::time::SystemTime::now()).0 as u16);
+        let store = if *demo { None } else { history_store(db.as_deref(), *no_store)? };
+        return recap::run(year, *demo, *plain, store, cli.theme);
+    }
     if let Some(Command::Report { since, by, json, db, no_store, energy }) = &cli.command {
         for w in &agent_top_core::pricing::table().warnings {
             eprintln!("agent-top: {w}");
         }
         let since = report::parse_since(since)?;
-        // A store that exists but cannot be read is reported, and the report
-        // falls back to the transcripts rather than failing.
-        let path = if *no_store { None } else { Some(store_path(db.as_deref())?) };
-        let reader = match path.as_deref().filter(|p| p.exists()) {
-            Some(p) => match agent_top_store::Reader::open(p).and_then(|r| r.sessions()) {
-                Ok(rows) => Some((p.to_path_buf(), rows)),
-                Err(e) => {
-                    eprintln!("agent-top: not reading the local store: {e:#}");
-                    None
-                }
-            },
-            None => None,
-        };
-        let hint = path.is_some() && reader.is_none();
+        let reader = history_store(db.as_deref(), *no_store)?;
+        let hint = !no_store && reader.is_none();
         let rep = report::build(since, *by, reader, hint, *energy);
         let table = energy.then(agent_top_core::energy::table);
         for w in table.iter().flat_map(|t| &t.warnings) {

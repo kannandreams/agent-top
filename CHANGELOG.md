@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- `agent-top recap [YEAR]` plays an animated review of the sessions still available in local transcripts and the store. Use `--plain` for a static summary or `--demo` to preview it with invented data.
+
 ## [0.34.0] - 2026-12-23
 
 ### Highlights

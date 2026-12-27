@@ -17,6 +17,7 @@ pub mod otlp;
 pub mod otlp_decode;
 pub mod pricing;
 pub mod process;
+pub mod recap;
 
 pub use collector::{Collector, CollectorOptions};
 pub use model::*;

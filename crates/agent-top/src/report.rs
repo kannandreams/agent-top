@@ -298,13 +298,15 @@ pub struct Report {
     source: Source,
 }
 
+pub type HistoryStore = Option<(PathBuf, Vec<StoredSession>)>;
+
 /// Read every session across every harness whose last activity is at or after
 /// `since`, and fold them into groups. With a store, sessions whose transcript
 /// is gone come from it, and an unchanged transcript is not parsed again.
 /// `hint` adds the line that points at `agent-top sync` when there is no store.
 /// `footprint` reads every span of a parsed transcript, for its response
 /// timings, and also totals the window of the same length before `since`.
-pub fn build(since: SystemTime, by: GroupBy, store: Option<(PathBuf, Vec<StoredSession>)>, hint: bool, footprint: bool) -> Report {
+pub fn build(since: SystemTime, by: GroupBy, store: HistoryStore, hint: bool, footprint: bool) -> Report {
     build_with(harness::adapters(), since, by, store, hint, footprint)
 }
 
@@ -312,7 +314,7 @@ fn build_with(
     adapters: Vec<Box<dyn harness::HarnessAdapter>>,
     since: SystemTime,
     by: GroupBy,
-    store: Option<(PathBuf, Vec<StoredSession>)>,
+    store: HistoryStore,
     hint: bool,
     footprint: bool,
 ) -> Report {
@@ -326,6 +328,42 @@ fn build_with(
     let mut previous = prev_since.map(|_| Bucket::default());
     let earliest = prev_since.unwrap_or(since);
     let retention = if footprint { SpanRetention::All } else { SpanRetention::Recent };
+    let (scanned, source) = scan(adapters, earliest, store, hint, retention, |s| {
+        if s.counts(since) {
+            groups.entry(group_key(by, s)).or_default().add(s);
+            total.add(s);
+            return true;
+        }
+        if let (Some(p), Some(b)) = (prev_since, previous.as_mut())
+            && s.counts_between(p, Some(since))
+        {
+            b.add(s);
+        }
+        false
+    });
+    Report { since, by, groups, total, previous, scanned, source }
+}
+
+pub fn recap(r: &mut agent_top_core::recap::Recap, store: HistoryStore) {
+    recap_with(harness::adapters(), r, store);
+}
+
+fn recap_with(adapters: Vec<Box<dyn harness::HarnessAdapter>>, r: &mut agent_top_core::recap::Recap, store: HistoryStore) {
+    scan(adapters, r.start, store, false, SpanRetention::Recent, |s| {
+        s.counts(r.start) && s.last_activity.is_some_and(|at| r.add(at, &s.harness, &s.usage, s.tool_calls, s.tool_calls_lower_bound))
+    });
+}
+
+/// Shared read-only history walk. The visitor returns true for a session in
+/// the requested window so the report can count store-only sessions.
+fn scan(
+    adapters: Vec<Box<dyn harness::HarnessAdapter>>,
+    earliest: SystemTime,
+    store: HistoryStore,
+    hint: bool,
+    retention: SpanRetention,
+    mut fold: impl FnMut(&Session) -> bool,
+) -> (u64, Source) {
     let mut scanned = 0;
     let (store_path, rows) = match store {
         Some((path, rows)) => (Some(path), rows),
@@ -334,16 +372,6 @@ fn build_with(
     let mut stored: HashMap<(String, String), StoredSession> =
         rows.into_iter().map(|s| ((s.harness.clone(), s.session_id.clone()), s)).collect();
     let mut reused = 0;
-    let mut fold = |s: &Session| {
-        if s.counts(since) {
-            groups.entry(group_key(by, s)).or_default().add(s);
-            total.add(s);
-        } else if let (Some(p), Some(b)) = (prev_since, previous.as_mut())
-            && s.counts_between(p, Some(since))
-        {
-            b.add(s);
-        }
-    };
 
     for adapter in adapters {
         let harness = adapter.harness();
@@ -385,20 +413,19 @@ fn build_with(
     for row in stored.values() {
         scanned += 1;
         let s = Session::stored(row);
-        if s.counts(since) {
+        if fold(&s) {
             if row.attribution == "telemetry" {
                 received += 1;
             } else {
                 only_in_store += 1;
             }
         }
-        fold(&s);
     }
     let source = match store_path {
         Some(path) => Source::Store { path, only_in_store, received, reused },
         None => Source::Transcripts { hint },
     };
-    Report { since, by, groups, total, previous, scanned, source }
+    (scanned, source)
 }
 
 fn group_key(by: GroupBy, s: &Session) -> String {
@@ -851,6 +878,21 @@ mod tests {
         assert_eq!(source(&stored), (0, 1));
         assert_eq!(totals(&stored), totals(&plain));
         assert_eq!(plain.total.sessions, 1);
+    }
+
+    #[test]
+    fn recap_counts_a_synced_session_once_even_after_its_transcript_disappears() {
+        use agent_top_core::recap::Recap;
+        let (path, db, rows) = synced("recap");
+        let mut both = Recap::new(2026).unwrap();
+        recap_with(listed(&path), &mut both, Some((db.clone(), rows)));
+        assert_eq!(both.sessions(), 1);
+        std::fs::remove_file(path).unwrap();
+        let mut retained = Recap::new(2026).unwrap();
+        let rows = agent_top_store::Reader::open(&db).unwrap().sessions().unwrap();
+        recap_with(Vec::new(), &mut retained, Some((db, rows)));
+        assert_eq!(retained.days, both.days);
+        assert_eq!(retained.usage, both.usage);
     }
 
     #[test]

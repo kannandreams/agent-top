@@ -26,6 +26,17 @@ agent-top report --energy                 # add the footprint: CO2e, energy and 
 
 `--energy` adds each group's CO2e as a median with its 90% interval, the change on the period before, and which method estimated it. [Footprint](energy.md) explains the methods.
 
+## Year in review
+
+Run `agent-top recap 2026` to watch the year unfold in your terminal. Leave out the year to use the current UTC year.
+
+The recap reads the same history as the report, including sessions preserved by [sync](store/index.md). It assigns the whole session to its last recorded UTC date, even when the session crossed midnight or New Year. A streak counts consecutive dates with at least one such session. The date range shows the first and last records found. Missing transcripts can leave gaps and shorten streaks. A `+` after the tool count means at least that many calls were recorded.
+
+- Press **Space** to pause or resume, **←** or **→** to change scenes, **r** to replay and **q** to exit. The final summary stays on screen.
+- Use `--plain` to skip the animation. This happens automatically in a pipe or a terminal smaller than 64 columns by 22 rows.
+- Use `--no-store` for transcripts alone or `--db FILE` to select a different store.
+- Use `--demo` for invented sessions. This skips local history entirely.
+
 ## By harness
 
 The report below is real, from the machine agent-top is developed on. A cost total gives nothing away, which is why it can be shown where a live screenshot cannot.

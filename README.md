@@ -57,6 +57,7 @@ agent-top --once             # print the table once and exit
 agent-top --json             # one snapshot as JSON, for scripts and bug reports
 agent-top trace --session 662cda1f -o trace.json   # one session as a trace file for Perfetto
 agent-top report --since 7d  # what every harness cost this week, in one place
+agent-top recap 2026         # play your year in the terminal
 agent-top sync && agent-top ui   # keep the numbers in a local store and chart them in a browser
 agent-top --prices           # the price table in use, and where each row came from
 agent-top --whats-new        # recent changelog for this build; the TUI asks before upgrading
@@ -350,6 +351,22 @@ timeline. A model with no price in the table shows its tokens under `UNPRICED`
 and the cost carries a `+`, so an incomplete total is never read as a cheap
 one.
 
+## Your year in the terminal
+
+`agent-top recap 2026` lights up a calendar of your sessions, then shows your
+longest streak, busiest date, most-used agents, tokens and tool calls. Omit
+the year for the current UTC year. Use **Space** to pause, **← →** to move
+between scenes, **r** to replay and **q** to quit. The last frame stays up.
+
+The recap uses the transcripts still on disk and any sessions saved by
+[`agent-top sync`](#the-local-store-and-web-view). Each session counts once
+on the UTC date of its last activity, like `report --by day`. The dates
+shown are the first and last records found. A blank day can mean a missing
+log. Nothing fills in the gaps.
+
+Use `agent-top recap --plain` for a static summary or `agent-top recap --demo`
+to try the animation with invented data.
+
 ## The local store and web view
 
 Harnesses delete their own transcripts. Claude Code removes sessions older
@@ -510,6 +527,7 @@ agent-top --replay snap.json     # render a saved --json snapshot, keys and all,
 agent-top slow | fails | advice | mcp   # start on that panel alone, for a second pane or window
 agent-top trace --session <id|prefix|path> [--format chrome|otlp] [-o FILE] [--endpoint URL]
 agent-top report [--since 7d|all|YYYY-MM-DD] [--by harness|model|project|day] [--json]
+agent-top recap [YEAR] [--plain] [--demo | --db FILE | --no-store]
 agent-top sync [--since 7d|all|YYYY-MM-DD] [--db FILE] [--json]
 agent-top serve [--interval SECONDS] [--listen ADDR] [--db FILE]
 agent-top sql [QUERY] [--schema] [--json|--csv] [--db FILE]
