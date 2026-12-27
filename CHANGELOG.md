@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-27
+
+### Highlights
+Run `agent-top recap 2026` in a terminal to see your session calendar, longest streak, busiest date, most-used agents, tokens and tool calls. The recap uses the records still on disk and any sessions saved by `agent-top sync`. It shows the first and last dates found, so you can use it even with partial history.
+
+### Added
+- `agent-top recap [YEAR]` defaults to the current UTC year. Each session counts once on the date of its last activity, as in `report --by day`. ([#136](https://github.com/kannandreams/agent-top/pull/136))
+- Press Space to pause, the arrow keys to change scenes, `r` to replay and `q` to quit. Use `--plain` for a static summary or `--demo` to try the animation with invented data. ([#136](https://github.com/kannandreams/agent-top/pull/136))
+
 ## [0.34.0] - 2026-12-23
 
 ### Highlights
