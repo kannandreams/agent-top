@@ -3,10 +3,10 @@
   "warnings": 0,
   "dependencies": 287,
   "advisory_db": {
-    "advisories": 1630,
-    "commit": "94bf588e60c2",
-    "updated": "2026-12-09"
+    "advisories": 1716,
+    "commit": "b1fd8199785f",
+    "updated": "2026-12-31"
   },
-  "checked_at": "2026-12-09",
+  "checked_at": "2026-12-31",
   "tool": "cargo-audit 0.22.2"
 }
