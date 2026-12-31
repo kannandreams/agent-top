@@ -38,7 +38,7 @@ rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 ureq = "3.4"
 # Only for `agent-top serve --listen`: a blocking HTTP server (no async runtime)
 # in the binary, and the protobuf decoder behind agent-top-core's `decode` feature.
-tiny_http = "0.12"
+tiny_http = "0.12.2"
 prost = "0.14"
 
 [profile.release]

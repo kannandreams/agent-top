@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Security
+- `tiny_http`, the web server behind `agent-top ui` and `agent-top serve --listen`, is updated to 0.12.2. It fixes two published weaknesses in how HTTP headers are read and written (RUSTSEC-2026-0729 and RUSTSEC-2026-0730).
+
 ## [0.35.0] - 2026-12-27
 
 ### Highlights
