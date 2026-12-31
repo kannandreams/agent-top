@@ -4,28 +4,28 @@
   "context": [
     {
       "calls": 27,
-      "cost_usd_micros": 14720,
+      "cost_usd_micros": 1238192,
       "name": "exec_command",
       "origin": "Tool",
       "tokens": 68072
     },
     {
       "calls": 0,
-      "cost_usd_micros": 15988,
+      "cost_usd_micros": 1052175,
       "name": "other",
       "origin": "Other",
       "tokens": 46130
     },
     {
       "calls": 1,
-      "cost_usd_micros": 0,
+      "cost_usd_micros": 94568,
       "name": "exec",
       "origin": "Tool",
       "tokens": 9117
     },
     {
       "calls": 8,
-      "cost_usd_micros": 7,
+      "cost_usd_micros": 1820,
       "name": "apply_patch",
       "origin": "Tool",
       "tokens": 156

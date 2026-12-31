@@ -292,6 +292,46 @@ mod tests {
     /// `claude-opus-5`) silently takes the older price unless it has its own
     /// row; this catches that when the list here is updated from the page.
     #[test]
+    fn every_listed_openai_model_has_its_own_row() {
+        let t = builtin();
+        for id in [
+            "gpt-6.3-astra",
+            "gpt-6.2-sol",
+            "gpt-6.1-terra",
+            "gpt-6-luna",
+            "gpt-6.2-astra",
+            "gpt-6-astra",
+            "gpt-6.1-sol",
+            "gpt-6-sol",
+            "gpt-5.6-sol",
+            "gpt-5.6-terra",
+            "gpt-5.6-luna",
+            "gpt-5.5",
+            "gpt-5.5-pro",
+            "gpt-5.4",
+            "gpt-5.4-pro",
+            "gpt-5.4-mini",
+            "gpt-5.4-nano",
+            "gpt-5.2",
+            "gpt-5.2-pro",
+            "gpt-5.1",
+            "gpt-6.2-cyber",
+            "gpt-6-cyber",
+            "gpt-5.6-cyber",
+            "gpt-5.5-cyber-preview",
+            "gpt-6-rosalind",
+            "gpt-5-mini",
+            "gpt-5-nano",
+            "gpt-5-pro",
+        ] {
+            let e = t.entry_for(id).unwrap_or_else(|| panic!("{id} is unpriced"));
+            assert_eq!(e.prefix, id, "{id} resolved to another model's row");
+        }
+        let sol = t.lookup("gpt-5.6-sol").unwrap();
+        assert_eq!((sol.input, sol.cache_write_5m, sol.cache_write_1h), (5.0, 6.25, 12.5));
+    }
+
+    #[test]
     fn every_listed_claude_model_has_its_own_row() {
         let t = builtin();
         for (id, prefix) in [
