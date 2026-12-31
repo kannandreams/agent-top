@@ -4,15 +4,20 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.35.1] - 2026-12-31
+
+### Highlights
+A security update for the web server behind `agent-top ui` and `agent-top serve --listen`, and OpenAI's prices as of 2026-12-31. Sessions with GPT-6 models now have a price, and `gpt-5.6-sol` costs more than before, so the totals you see for them will change.
+
 ### Security
-- `tiny_http`, the web server behind `agent-top ui` and `agent-top serve --listen`, is updated to 0.12.2. It fixes two published weaknesses in how HTTP headers are read and written (RUSTSEC-2026-0729 and RUSTSEC-2026-0730).
+- `tiny_http`, the web server behind `agent-top ui` and `agent-top serve --listen`, is updated to 0.12.2. It fixes two published weaknesses in how HTTP headers are read and written (RUSTSEC-2026-0729 and RUSTSEC-2026-0730). ([#139](https://github.com/kannandreams/agent-top/pull/139))
 
 ### Added
-- OpenAI prices for the GPT-6 family, and for the cyber models of GPT-5.5 and GPT-5.6, which were priced as another model.
+- OpenAI prices for the GPT-6 family, and for the cyber models of GPT-5.5 and GPT-5.6, which were priced as another model. ([#138](https://github.com/kannandreams/agent-top/pull/138))
 
 ### Changed
-- `gpt-5.6-sol` costs $5 / $30 with $0.50 cached input, up from $4 / $20 with $0.40. Checked 2026-12-31 on OpenAI's pricing page.
-- OpenAI charges for cache writes from GPT-5.6 on, and the table has those rates.
+- `gpt-5.6-sol` costs $5 / $30 with $0.50 cached input, up from $4 / $20 with $0.40. Checked 2026-12-31 on OpenAI's pricing page. ([#138](https://github.com/kannandreams/agent-top/pull/138))
+- OpenAI charges for cache writes from GPT-5.6 on, and the table has those rates. ([#138](https://github.com/kannandreams/agent-top/pull/138))
 
 ## [0.35.0] - 2026-12-27
 
